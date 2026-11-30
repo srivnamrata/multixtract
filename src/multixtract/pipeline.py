@@ -26,8 +26,104 @@ from .chunking import build_index_document, chunk_document
 from .extraction import extract_document
 from .filters import ImageFilterPipeline
 from .interfaces import BlobStore, Embedder, PipelineConfig, VisionModel
+from .vision import count_inventory_elements
 
 log = logging.getLogger("multixtract")
+
+
+_MIN_CROP_STRIP_HEIGHT = 50  # pixels — strips shorter than this are not useful for vision models
+
+
+def _crop_and_reanalyze(
+    image_bytes: bytes,
+    n_elements: int,
+    vision_model: VisionModel,
+) -> "Tuple[Optional[VisionResult], int]":
+    """Crop a dense image into *n_elements* horizontal strips and re-analyze each.
+
+    Called when the initial vision pass detects >= ``dense_page_threshold`` distinct
+    elements in the description — a signal that multiple distinct figures share one
+    image and the model blended them. Each horizontal strip is re-submitted to the
+    vision model independently so every figure gets its own full token budget.
+
+    Merge strategy:
+      * ``caption``     — joined with "; " across strips (strip captions are
+                          concise single sentences so joining is natural).
+      * ``ocr_text``    — prefixed with ``[Strip N]`` and joined with "; " to
+                          preserve per-strip attribution without adding structural
+                          ``ELEMENT N:`` markers (OCR text is already unstructured).
+      * ``description`` — each strip's full description is wrapped in a
+                          ``--- Strip N / M ---`` section header and joined with
+                          blank lines.  Using neutral section headers rather than
+                          ``ELEMENT N:`` markers avoids false ``ELEMENT N:``
+                          occurrences in the merged blob that would inflate any
+                          future call to ``count_inventory_elements``.
+
+    Returns a tuple ``(result, failed_count)`` where:
+      * ``result`` is a merged :class:`~multixtract.interfaces.VisionResult`, or
+        ``None`` if the image cannot be opened or all strips failed.
+      * ``failed_count`` is the number of strip calls that raised an exception.
+    """
+    try:
+        import io as _io
+        from PIL import Image
+        from .interfaces import VisionResult
+
+        img = Image.open(_io.BytesIO(image_bytes)).convert("RGB")
+        w, h = img.size
+        strip_h = h // n_elements
+
+        if strip_h < _MIN_CROP_STRIP_HEIGHT:
+            log.warning(
+                "dense-page pass: image too short (%dpx) for %d strips (min %dpx each) — skipping",
+                h, n_elements, _MIN_CROP_STRIP_HEIGHT,
+            )
+            img.close()
+            return None, 0
+
+        merged_captions: List[str] = []
+        merged_ocr: List[str] = []
+        merged_desc: List[str] = []
+        failed_count = 0
+
+        for i in range(n_elements):
+            y0 = i * strip_h
+            y1 = h if i == n_elements - 1 else (i + 1) * strip_h
+            crop = img.crop((0, y0, w, y1))
+            buf = _io.BytesIO()
+            crop.save(buf, format="PNG")
+            crop_bytes = buf.getvalue()
+            crop.close()
+
+            strip_num = i + 1
+            try:
+                vr = vision_model.analyze(crop_bytes, "png")
+                if vr.caption:
+                    merged_captions.append(vr.caption)
+                if vr.ocr_text:
+                    merged_ocr.append(f"[Strip {strip_num}] {vr.ocr_text}")
+                if vr.description:
+                    header = f"--- Strip {strip_num} / {n_elements} ---"
+                    merged_desc.append(f"{header}\n{vr.description}")
+                log.debug("dense-page crop: strip %d/%d analyzed", strip_num, n_elements)
+            except Exception as exc:
+                failed_count += 1
+                log.warning("dense-page crop: strip %d/%d failed: %s", strip_num, n_elements, exc)
+
+        img.close()
+
+        if not merged_desc and not merged_ocr:
+            return None, failed_count
+
+        result = VisionResult()
+        result.caption = "; ".join(merged_captions)
+        result.ocr_text = "; ".join(merged_ocr)
+        result.description = "\n\n".join(merged_desc)
+        return result, failed_count
+
+    except Exception as exc:
+        log.warning("dense-page re-analysis failed: %s", exc)
+        return None, 0
 
 
 @dataclass
@@ -247,8 +343,18 @@ class Pipeline:
         results: Dict[str, Any] = {}
         errors: Dict[str, str] = {}
         workers = min(self.config.vision_workers, len(prepared))
-        # Map future -> img dict so bytes can be freed per-image as each future
-        # completes rather than holding all bytes until all are done.
+
+        # Snapshot bytes before the parallel loop. bytes_by_id retains a reference
+        # to each image's bytes object for the duration of the vision phase so the
+        # dense-page pass can re-crop any image. The pop() inside the loop removes
+        # the reference from img[] (allowing GC when no dense-page pass is needed)
+        # but the bytes object itself lives until `del bytes_by_id` below.
+        bytes_by_id: Dict[str, bytes] = {
+            img["image_id"]: img["image_bytes"]
+            for img in prepared
+            if img.get("image_bytes")
+        }
+
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {
                 pool.submit(
@@ -260,12 +366,36 @@ class Pipeline:
             for fut in as_completed(futures):
                 img = futures[fut]
                 image_id = img["image_id"]
-                img.pop("image_bytes", None)  # free bytes as soon as the call returns
+                img.pop("image_bytes", None)
                 try:
                     results[image_id] = fut.result()
                 except Exception as exc:
                     errors[image_id] = str(exc)
                     log.warning("vision failed for %s: %s", image_id, exc)
+
+        # Dense-page pass: re-analyze images where the model detected multiple
+        # distinct elements. Each image is cropped into horizontal strips and
+        # each strip is re-analyzed independently for full per-element coverage.
+        threshold = self.config.dense_page_threshold
+        crop_errors: Dict[str, str] = {}
+        if threshold > 0:
+            for image_id, vr in list(results.items()):
+                n = count_inventory_elements(vr.description)
+                if n >= threshold:
+                    raw_bytes = bytes_by_id.get(image_id)
+                    if raw_bytes:
+                        log.info(
+                            "dense-page pass: %s has %d elements — re-analyzing as crops",
+                            image_id, n,
+                        )
+                        refined, failed = _crop_and_reanalyze(raw_bytes, n, self.vision)
+                        if refined is not None:
+                            results[image_id] = refined
+                        if failed:
+                            crop_errors[image_id] = f"{failed}/{n} crops failed"
+        del bytes_by_id
+
+        errors.update(crop_errors)
         return results, errors
 
     def _embed_images(self, prepared, vision_by_id) -> Dict[str, List[float]]:

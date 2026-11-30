@@ -172,6 +172,10 @@ class PipelineConfig:
     # Vision / embedding
     vision_workers: int = 6
     embed_text_limit: int = 8000
+    # When an image's initial vision response contains >= this many ELEMENT N: entries,
+    # the pipeline crops it into horizontal strips and re-analyzes each one separately.
+    # Set to 0 to disable dense-page re-analysis entirely.
+    dense_page_threshold: int = 3
 
     # Chunking
     chunk_target_tokens: int = 500

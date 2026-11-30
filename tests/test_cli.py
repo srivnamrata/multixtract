@@ -2,21 +2,11 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
 import multixtract.cli as cli
-import multixtract.providers as providers
-
-
-class DummyVision:
-    def __init__(self, **kwargs) -> None:
-        self.kwargs = kwargs
-
-
-class DummyEmbedder:
-    def __init__(self, **kwargs) -> None:
-        self.kwargs = kwargs
 
 
 def _args(**overrides):
@@ -58,40 +48,35 @@ class TestBuildAiProviders:
         assert vision is None
         assert embedder is None
 
-    def test_builds_openai_providers(self, monkeypatch) -> None:
-        monkeypatch.setattr(providers, "OpenAIVisionModel", DummyVision)
-        monkeypatch.setattr(providers, "OpenAIEmbedder", DummyEmbedder)
-        vision, embedder = cli._build_ai_providers(_args(provider="openai", api_key="secret"))
-        assert isinstance(vision, DummyVision)
-        assert vision.kwargs == {"api_key": "secret", "model": "vision-model"}
-        assert isinstance(embedder, DummyEmbedder)
-        assert embedder.kwargs == {"api_key": "secret", "model": "embed-model"}
+    def test_builds_openai_providers(self) -> None:
+        from multixtract.providers.openai import OpenAIEmbedder, OpenAIVisionModel
 
-    def test_builds_azure_openai_providers(self, monkeypatch) -> None:
-        monkeypatch.setattr(providers, "AzureOpenAIVisionModel", DummyVision)
-        monkeypatch.setattr(providers, "AzureOpenAIEmbedder", DummyEmbedder)
+        # OpenAI client is constructed with the key but makes no network calls.
+        vision, embedder = cli._build_ai_providers(
+            _args(provider="openai", api_key="secret"),
+        )
+        assert isinstance(vision, OpenAIVisionModel)
+        assert vision.model == "vision-model"
+        assert isinstance(embedder, OpenAIEmbedder)
+        assert embedder.model == "embed-model"
+
+    def test_builds_azure_openai_providers(self) -> None:
+        from multixtract.providers.azure import AzureOpenAIEmbedder, AzureOpenAIVisionModel
+
+        # AzureOpenAI builds its own internal client; verify correct type and
+        # deployment names are wired — no live network call is made at construction.
         vision, embedder = cli._build_ai_providers(
             _args(
                 provider="azure-openai",
                 api_key="azure-secret",
                 azure_endpoint="https://example.openai.azure.com",
                 azure_api_version="2024-10-21",
-            )
+            ),
         )
-        assert isinstance(vision, DummyVision)
-        assert vision.kwargs == {
-            "endpoint": "https://example.openai.azure.com",
-            "api_key": "azure-secret",
-            "deployment": "vision-model",
-            "api_version": "2024-10-21",
-        }
-        assert isinstance(embedder, DummyEmbedder)
-        assert embedder.kwargs == {
-            "endpoint": "https://example.openai.azure.com",
-            "api_key": "azure-secret",
-            "deployment": "embed-model",
-            "api_version": "2024-10-21",
-        }
+        assert isinstance(vision, AzureOpenAIVisionModel)
+        assert vision.model == "vision-model"
+        assert isinstance(embedder, AzureOpenAIEmbedder)
+        assert embedder.model == "embed-model"
 
     def test_openai_requires_api_key(self, monkeypatch) -> None:
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)

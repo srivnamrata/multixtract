@@ -42,7 +42,7 @@ class OpenAIVisionModel(VisionModel):
         api_key: Optional[str] = None,
         model: str = "gpt-4o",
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
-        max_tokens: int = 800,
+        max_tokens: int = 2500,
         temperature: float = 0.1,
         max_retries: int = 2,
         client=None,

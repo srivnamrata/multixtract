@@ -1,4 +1,4 @@
-"""Unit tests for vision.py — to_data_url and parse_vision_response."""
+"""Unit tests for vision.py — to_data_url, parse_vision_response, and dense-page helpers."""
 from __future__ import annotations
 
 import base64
@@ -6,7 +6,12 @@ import io
 
 from PIL import Image
 
-from multixtract.vision import parse_vision_response, to_data_url
+from multixtract.vision import (
+    DEFAULT_SYSTEM_PROMPT,
+    count_inventory_elements,
+    parse_vision_response,
+    to_data_url,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -132,3 +137,144 @@ def test_parse_case_insensitive_markers():
     text = "caption: small caps\nocr_text: text\ndescription: a diagram"
     result = parse_vision_response(text)
     assert result.caption == "small caps"
+
+
+# ---------------------------------------------------------------------------
+# DEFAULT_SYSTEM_PROMPT structure
+# ---------------------------------------------------------------------------
+
+def test_default_prompt_contains_inventory_instruction():
+    assert "INVENTORY" in DEFAULT_SYSTEM_PROMPT
+    assert "ELEMENT" in DEFAULT_SYSTEM_PROMPT
+
+
+def test_default_prompt_contains_self_audit():
+    assert "SELF-AUDIT" in DEFAULT_SYSTEM_PROMPT or "self-audit" in DEFAULT_SYSTEM_PROMPT.lower()
+
+
+def test_default_prompt_covers_all_element_types():
+    prompt_lower = DEFAULT_SYSTEM_PROMPT.lower()
+    for element_type in ("chart", "table", "diagram", "photograph", "text-block"):
+        assert element_type in prompt_lower, f"prompt missing element type: {element_type}"
+
+
+def test_default_prompt_preserves_three_section_format():
+    for section in ("CAPTION:", "OCR_TEXT:", "DESCRIPTION:"):
+        assert section in DEFAULT_SYSTEM_PROMPT
+
+
+# ---------------------------------------------------------------------------
+# count_inventory_elements
+# ---------------------------------------------------------------------------
+
+def test_count_inventory_elements_empty():
+    assert count_inventory_elements("") == 0
+    assert count_inventory_elements(None) == 0  # type: ignore[arg-type]
+
+
+def test_count_inventory_elements_no_elements():
+    assert count_inventory_elements("A line chart showing revenue over time.") == 0
+
+
+def test_count_inventory_elements_one():
+    desc = "ELEMENT 1: chart — line chart of temperature vs time"
+    assert count_inventory_elements(desc) == 1
+
+
+def test_count_inventory_elements_multi_inventory_only():
+    desc = (
+        "ELEMENT 1: chart — bar chart of Q1 sales\n"
+        "ELEMENT 2: table — quarterly results\n"
+        "ELEMENT 3: photograph — lab equipment"
+    )
+    assert count_inventory_elements(desc) == 3
+
+
+def test_count_inventory_elements_case_insensitive():
+    desc = "element 1: chart\nElement 2: table\nELEMENT 3: diagram"
+    assert count_inventory_elements(desc) == 3
+
+
+def test_count_inventory_elements_high_numbers():
+    desc = "\n".join(f"ELEMENT {i}: chart — chart {i}" for i in range(1, 8))
+    assert count_inventory_elements(desc) == 7
+
+
+def test_count_inventory_elements_ignores_template_placeholders():
+    # A model that parrots the prompt may echo "ELEMENT 1: <type: ...>" lines.
+    # These must NOT be counted as real inventory entries.
+    echo_desc = (
+        "ELEMENT 1: <type: chart/table/diagram/...> — <one-line factual description>\n"
+        "ELEMENT 2: <type> — <one-line factual description>"
+    )
+    assert count_inventory_elements(echo_desc) == 0
+
+
+def test_count_inventory_elements_mixed_real_and_placeholder():
+    # Only real entries (not starting with '<') should count.
+    desc = (
+        "ELEMENT 1: chart — bar chart of Q1 revenue\n"
+        "ELEMENT 2: <type: table/diagram/...> — <one-line factual description>"
+    )
+    assert count_inventory_elements(desc) == 1
+
+
+def test_count_inventory_elements_full_prompt_format_not_doubled():
+    # The DEFAULT_SYSTEM_PROMPT produces "ELEMENT N:" in BOTH the INVENTORY list
+    # and the per-element detail blocks.  A 3-element page yields 6 "ELEMENT N:"
+    # occurrences in the DESCRIPTION — but there are only 3 distinct elements.
+    # count_inventory_elements must return 3, not 6.
+    desc = (
+        "INVENTORY —\n"
+        "  ELEMENT 1: chart — bar chart of Q1 revenue\n"
+        "  ELEMENT 2: table — quarterly results by region\n"
+        "  ELEMENT 3: photograph — lab equipment overview\n\n"
+        "ELEMENT 1: Bar chart. X-axis: Quarter (Q1-Q4). Y-axis: Revenue (USD M).\n"
+        "Trend: upward. 2 series.\n\n"
+        "ELEMENT 2: | Region | Q1 | Q2 | Q3 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| North | 10 | 12 | 14 |\n\n"
+        "ELEMENT 3: Photograph of centrifuge and microscope on lab bench.\n\n"
+        "SELF-AUDIT — Q1, Q2, Q3, North, 10, 12, 14 all present above."
+    )
+    assert count_inventory_elements(desc) == 3
+
+
+def test_count_inventory_elements_full_format_single_element():
+    # Single-element page: INVENTORY has ELEMENT 1, detail has ELEMENT 1 — 2 occurrences, 1 element.
+    desc = (
+        "INVENTORY —\n"
+        "  ELEMENT 1: chart — scatter plot of temperature vs pressure\n\n"
+        "ELEMENT 1: Scatter plot. X-axis: Temperature (°C, 20–80). "
+        "Y-axis: Pressure (kPa, 100–400). Positive correlation. 50 data points.\n\n"
+        "SELF-AUDIT — temperature, pressure, 20, 80, 100, 400 all present."
+    )
+    assert count_inventory_elements(desc) == 1
+
+
+def test_count_inventory_elements_full_format_five_elements():
+    # 5-element page produces 10 "ELEMENT N:" occurrences — result must be 5.
+    inventory = "\n".join(f"  ELEMENT {i}: chart — chart {i}" for i in range(1, 6))
+    details = "\n\n".join(f"ELEMENT {i}: Detailed description of chart {i}." for i in range(1, 6))
+    desc = f"INVENTORY —\n{inventory}\n\n{details}\n\nSELF-AUDIT — all values present."
+    assert count_inventory_elements(desc) == 5
+
+
+
+# ---------------------------------------------------------------------------
+# parse_vision_response — multi-element DESCRIPTION
+# ---------------------------------------------------------------------------
+
+def test_parse_multi_element_description_preserved():
+    desc_body = (
+        "ELEMENT 1: bar chart of monthly revenue. X-axis: Month; Y-axis: Revenue (USD).\n"
+        "ELEMENT 2: table showing quarterly totals. | Q | Revenue | Margin |\n"
+        "ELEMENT 3: photograph of the factory floor."
+    )
+    text = f"CAPTION: Dense page\nOCR_TEXT: Jan;Feb;Q1;Q2\nDESCRIPTION: {desc_body}"
+    result = parse_vision_response(text)
+    assert "ELEMENT 1" in result.description
+    assert "ELEMENT 2" in result.description
+    assert "ELEMENT 3" in result.description
+    assert result.caption == "Dense page"
+    assert "Jan" in result.ocr_text

@@ -331,11 +331,14 @@ class TestConcurrency:
         release = threading.Event()
         result_holder = {}
         cap = 2
-        window = cap * 2
+        # BatchProcessor uses submission_window (defaults to cap) as the live
+        # future window; paths are pulled lazily so consumed count == window.
+        window = cap
         active = [0]
         lock = threading.Lock()
 
         def blocking_process(path, **kwargs):
+            # _process_one passes str(path) to pipeline.process, not a Path.
             with lock:
                 active[0] += 1
                 if active[0] == cap:
@@ -344,7 +347,7 @@ class TestConcurrency:
                 raise TimeoutError("test did not release blocked workers")
             with lock:
                 active[0] -= 1
-            return _ok_result(path.stem)
+            return _ok_result(Path(path).stem)
 
         def path_iter():
             for i in range(20):

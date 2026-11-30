@@ -48,7 +48,7 @@ class SmolVLMVisionModel(VisionModel):
         self,
         model_id: str = "HuggingFaceTB/SmolVLM-2.2B-Instruct",
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
-        max_new_tokens: int = 512,
+        max_new_tokens: int = 2048,
         device: Optional[str] = None,
         torch_dtype: str = "bfloat16",
         load_in_4bit: bool = False,

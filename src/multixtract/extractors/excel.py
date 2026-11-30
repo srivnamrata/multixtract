@@ -48,20 +48,18 @@ _MAX_COLS_READ      = 500     # cap columns read per row
 
 
 def _trim_trailing_empty_cols(rows: List[Tuple]) -> List[Tuple]:
-    """Drop trailing all-None columns so sparse sheets don't report 16 K columns.
+    """Drop trailing blank columns so sparse sheets don't report 16 K columns.
 
-    Excel stores the sheet's 'dimension' as the bounding rectangle of ever-touched
-    cells; sheets that once had data in column XFD (16 384) report 16 384 columns
-    even when 16 350 of them are now empty.  We find the rightmost column that has
-    at least one non-None, non-blank value and truncate all rows there.
-    Returns an empty list when every cell in every row is blank.
+    Excel stores the sheet dimension as the bounding rectangle of ever-touched
+    cells; sheets that once had data in column XFD report 16 384 columns even
+    when 16 350 are now empty.  Returns an empty list when every cell is blank.
     """
     if not rows:
         return rows
     max_col = 0
     for row in rows:
         for j in range(len(row) - 1, -1, -1):
-            if row[j] is not None and str(row[j]).strip() != "":
+            if str(row[j]).strip():
                 max_col = max(max_col, j + 1)
                 break
     if max_col == 0:
@@ -95,50 +93,27 @@ def _hidden_col_indices(ws) -> Set[int]:
     return hidden
 
 
-def _extract_hyperlinks(ws) -> List[str]:
-    """Collect hyperlink URLs from a worksheet.
+def _full_link_url(h) -> str:
+    """Compose the complete URL from an openpyxl Hyperlink object.
 
-    Uses the ``ws.hyperlinks`` collection (openpyxl ≥ 2.6) as the primary
-    source.  Falls back to per-cell ``.hyperlink`` attribute iteration only
-    when the collection is empty or unavailable, and caps that scan at
-    ``_MAX_ROWS_PER_SHEET`` rows to bound cost.  Returns a deduplicated list.
+    Excel splits an external link into target (base URL) and location
+    (the fragment after '#'). Storing only target collapses every link on a
+    sheet to the same base URL. This function recombines both parts.
+    Internal sheet links have only a location; those are returned as "#location".
     """
-    seen: Set[str] = set()
-    urls: List[str] = []
+    if h is None:
+        return ""
+    target = (getattr(h, "target", None) or "").strip()
+    location = (getattr(h, "location", None) or "").strip()
+    if target and location:
+        base = target.split('#', 1)[0]  # strip any existing fragment before appending location
+        return f"{base}#{location}"
+    if target:
+        return target
+    if location:
+        return f"#{location}"
+    return ""
 
-    def _add(url: str) -> None:
-        url = (url or "").strip()
-        if url and url not in seen:
-            seen.add(url)
-            urls.append(url)
-
-    # Probe accessibility first so a mid-iteration error (rare) doesn't trigger
-    # the expensive fallback unnecessarily.
-    try:
-        hyperlinks_col = ws.hyperlinks  # raises AttributeError on old openpyxl
-    except Exception:
-        hyperlinks_col = None
-
-    if hyperlinks_col is not None:
-        try:
-            for hl in hyperlinks_col:
-                _add(getattr(hl, "target", "") or "")
-        except Exception:
-            pass
-    else:
-        # Per-cell fallback for very old openpyxl or non-standard worksheet types.
-        try:
-            for i, row in enumerate(ws.iter_rows()):
-                if i >= _MAX_ROWS_PER_SHEET:
-                    break
-                for cell in row:
-                    hl = getattr(cell, "hyperlink", None)
-                    if hl is not None:
-                        _add(getattr(hl, "target", "") or str(hl))
-        except Exception:
-            pass
-
-    return urls
 
 
 def _named_ranges_text(wb) -> str:
@@ -398,20 +373,76 @@ class ExcelExtractor:
                 # Determine hidden columns (0-based indices) before iterating rows.
                 hidden_cols = _hidden_col_indices(ws)
 
-                # Apply row and column caps; drop hidden columns in the same pass.
+                # Build complete hyperlink map from ws.hyperlinks — a workbook-level
+                # collection with no row/col bounds, so it captures every link on
+                # the sheet regardless of position. The row loop uses this map only
+                # for inlining text; sheet_links is derived from the map directly.
+                hyperlink_map: Dict[str, str] = {}
+                try:
+                    for hl in (ws.hyperlinks or []):
+                        ref = getattr(hl, "ref", None)
+                        if ref:
+                            url = _full_link_url(hl)
+                            if url:
+                                hyperlink_map[ref] = url
+                except Exception:
+                    pass
+
+                # Build sheet_links from the complete map, excluding hidden columns.
+                # Column letter is extracted from the coordinate (e.g. "E2" → "E").
+                try:
+                    from openpyxl.utils import column_index_from_string
+                    sheet_links: List[Dict[str, str]] = [
+                        {"cell": coord, "target": url, "display": url}
+                        for coord, url in hyperlink_map.items()
+                        if not url.startswith("#")
+                        and column_index_from_string(
+                            "".join(c for c in coord if c.isalpha())
+                        ) - 1 not in hidden_cols
+                    ]
+                except Exception:
+                    sheet_links = [
+                        {"cell": coord, "target": url, "display": url}
+                        for coord, url in hyperlink_map.items()
+                        if not url.startswith("#")
+                    ]
+
+                # Row loop: read cell values; inline URLs when the sheet has hyperlinks.
+                # values_only=False is only needed when there are hyperlinks to inline
+                # (cell.coordinate lookup); sheets with none use the faster values_only=True.
                 raw_rows: List[Tuple] = []
                 truncated = False
-                for i, row in enumerate(ws.iter_rows(values_only=True)):
-                    if i >= _MAX_ROWS_PER_SHEET:
-                        truncated = True
-                        break
-                    capped: Tuple = row[:_MAX_COLS_READ]
-                    if hidden_cols:
-                        capped = tuple(v for j, v in enumerate(capped) if j not in hidden_cols)
-                    raw_rows.append(capped)
+                if hyperlink_map:
+                    for i, row in enumerate(ws.iter_rows(values_only=False)):
+                        if i >= _MAX_ROWS_PER_SHEET:
+                            truncated = True
+                            break
+                        row_values: List[str] = []
+                        for col_idx, cell in enumerate(row[:_MAX_COLS_READ]):
+                            txt = str(cell.value).strip() if cell.value is not None else ""
+                            if col_idx not in hidden_cols:
+                                url = hyperlink_map.get(cell.coordinate, "")
+                                if url and not url.startswith("#"):
+                                    txt = f"{txt} ({url})" if txt else url
+                            row_values.append(txt)
+                        if hidden_cols:
+                            row_values = [v for j, v in enumerate(row_values) if j not in hidden_cols]
+                        raw_rows.append(tuple(row_values))
+                else:
+                    for i, row in enumerate(ws.iter_rows(values_only=True)):
+                        if i >= _MAX_ROWS_PER_SHEET:
+                            truncated = True
+                            break
+                        capped = tuple(
+                            str(v).strip() if v is not None else ""
+                            for v in row[:_MAX_COLS_READ]
+                        )
+                        if hidden_cols:
+                            capped = tuple(v for j, v in enumerate(capped) if j not in hidden_cols)
+                        raw_rows.append(capped)
 
                 rows = _trim_trailing_empty_cols(raw_rows)
-                hyperlinks = _extract_hyperlinks(ws)
+                hyperlinks = sheet_links
                 sheet_txt = _sheet_to_text(name, rows, truncated=truncated)
 
                 # Append named ranges to the first sheet so they are indexed

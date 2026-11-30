@@ -627,6 +627,162 @@ def test_process_batch_failure_isolation(tmp_path):
     assert summary.failed == 1
 
 
+# ---------------------------------------------------------------------------
+# Dense-page re-analysis (_run_vision + _crop_and_reanalyze)
+# ---------------------------------------------------------------------------
+
+def test_dense_page_reanalysis_triggered():
+    """When initial vision returns >= threshold distinct elements, crop calls are made."""
+    # Full-format description as produced by DEFAULT_SYSTEM_PROMPT: ELEMENT N: appears
+    # in both the INVENTORY list and the per-element detail blocks.  3 real elements
+    # → 6 "ELEMENT N:" occurrences, but count_inventory_elements must return 3.
+    dense_description = (
+        "INVENTORY —\n"
+        "  ELEMENT 1: chart — bar chart of Q1 sales\n"
+        "  ELEMENT 2: table — quarterly results table\n"
+        "  ELEMENT 3: photograph — lab equipment photo\n\n"
+        "ELEMENT 1: Bar chart. X-axis: Quarter. Y-axis: Revenue.\n"
+        "ELEMENT 2: | Q | Revenue |\n| Q1 | 10 |\n"
+        "ELEMENT 3: Photograph of lab bench.\n\n"
+        "SELF-AUDIT — Q1, Revenue, 10 all present."
+    )
+    initial_result = VisionResult(
+        caption="Dense page",
+        ocr_text="Q1;Q2;Q3",
+        description=dense_description,
+    )
+    crop_result = VisionResult(
+        caption="crop caption",
+        ocr_text="crop ocr",
+        description="Single element detail.",
+    )
+
+    mock_vision = MagicMock()
+    # First call: full-image → 3-element result. Next 3 calls: per-crop.
+    mock_vision.analyze.side_effect = [initial_result, crop_result, crop_result, crop_result]
+    pipeline = Pipeline(
+        vision=mock_vision,
+        config=PipelineConfig(vision_workers=1, dense_page_threshold=3),
+    )
+    img = _prepared_image()
+
+    results, errors = pipeline._run_vision([img])
+
+    # 1 initial call + 3 crop calls = 4 total (not 7, which would happen if 6 were used)
+    assert mock_vision.analyze.call_count == 4
+    assert errors == {}
+    merged = results["page_1_img_0"]
+    # Merged description uses strip-section headers, not ELEMENT N: labels,
+    # so count_inventory_elements on the merged result stays at 0.
+    assert "Strip 1" in merged.description
+    assert "Strip 2" in merged.description
+    assert "Strip 3" in merged.description
+    assert merged.ocr_text.count("[Strip") == 3
+
+
+def test_dense_page_threshold_zero_disables():
+    """dense_page_threshold=0 must disable re-analysis even for dense pages."""
+    dense_description = "\n".join(
+        f"ELEMENT {i}: chart — chart {i}" for i in range(1, 6)
+    )
+    mock_vision = MagicMock()
+    mock_vision.analyze.return_value = VisionResult(
+        caption="x", description=dense_description
+    )
+    pipeline = Pipeline(
+        vision=mock_vision,
+        config=PipelineConfig(vision_workers=1, dense_page_threshold=0),
+    )
+    img = _prepared_image()
+
+    pipeline._run_vision([img])
+
+    # Only 1 call: the initial full-image call, no crops
+    assert mock_vision.analyze.call_count == 1
+
+
+def test_dense_page_threshold_not_reached():
+    """2-element DESCRIPTION with threshold=3 must NOT trigger re-analysis."""
+    two_element_desc = "ELEMENT 1: chart — bar\nELEMENT 2: table — data"
+    mock_vision = MagicMock()
+    mock_vision.analyze.return_value = VisionResult(
+        caption="page", description=two_element_desc
+    )
+    pipeline = Pipeline(
+        vision=mock_vision,
+        config=PipelineConfig(vision_workers=1, dense_page_threshold=3),
+    )
+    img = _prepared_image()
+
+    pipeline._run_vision([img])
+
+    assert mock_vision.analyze.call_count == 1
+
+
+def test_dense_page_image_bytes_freed_after_vision():
+    """image_bytes must be popped from the prepared dict even when re-analysis runs."""
+    # Full-format: 3 distinct elements, 6 label occurrences — element count must be 3.
+    dense_description = (
+        "INVENTORY —\n"
+        "  ELEMENT 1: chart — x\n"
+        "  ELEMENT 2: table — y\n"
+        "  ELEMENT 3: diagram — z\n\n"
+        "ELEMENT 1: detail x.\nELEMENT 2: detail y.\nELEMENT 3: detail z."
+    )
+    mock_vision = MagicMock()
+    mock_vision.analyze.side_effect = [
+        VisionResult(description=dense_description),
+        VisionResult(description="strip detail 1"),
+        VisionResult(description="strip detail 2"),
+        VisionResult(description="strip detail 3"),
+    ]
+    pipeline = Pipeline(
+        vision=mock_vision,
+        config=PipelineConfig(vision_workers=1, dense_page_threshold=3),
+    )
+    img = _prepared_image()
+
+    pipeline._run_vision([img])
+
+    assert "image_bytes" not in img
+
+
+def test_dense_page_placeholder_lines_not_counted():
+    """Template echo lines like 'ELEMENT 1: <type: ...>' must not trigger re-analysis."""
+    # A parroting model might echo the prompt template verbatim
+    echo_description = (
+        "ELEMENT 1: <type: chart/table/diagram/...> — <one-line factual description>\n"
+        "ELEMENT 2: <type> — <one-line factual description>\n"
+        "ELEMENT 3: <type> — <one-line factual description>"
+    )
+    mock_vision = MagicMock()
+    mock_vision.analyze.return_value = VisionResult(
+        caption="page", description=echo_description
+    )
+    pipeline = Pipeline(
+        vision=mock_vision,
+        config=PipelineConfig(vision_workers=1, dense_page_threshold=3),
+    )
+    img = _prepared_image()
+
+    pipeline._run_vision([img])
+
+    # Placeholder lines must not be counted as real elements — no crop calls
+    assert mock_vision.analyze.call_count == 1
+
+
+def test_pipeline_config_dense_page_threshold_default():
+    assert PipelineConfig().dense_page_threshold == 3
+
+
+def test_pipeline_config_dense_page_threshold_from_env(monkeypatch):
+    monkeypatch.setenv("MULTIXTRACT_DENSE_PAGE_THRESHOLD", "5")
+    cfg = PipelineConfig.from_env()
+    assert cfg.dense_page_threshold == 5
+
+
+# ---------------------------------------------------------------------------
+
 def test_split_chunks_file_cleans_echoed_image_content():
     # build_index_document defensively deduplicates image content so that
     # _chunks.json files from external or older pipelines are also normalised.

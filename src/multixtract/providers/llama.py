@@ -47,7 +47,7 @@ class Llama32VisionModel(VisionModel):
         self,
         model_id: str = "meta-llama/Llama-3.2-11B-Vision-Instruct",
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
-        max_new_tokens: int = 512,
+        max_new_tokens: int = 2048,
         device: Optional[str] = None,
         torch_dtype: str = "bfloat16",
         load_in_4bit: bool = False,

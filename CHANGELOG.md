@@ -4,9 +4,19 @@ All notable changes to this project will be documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.3] — 2026-08-19
+## [0.1.3] — 2026-11-30
 
 ### Added
+
+**Dense-page re-analysis (vision pipeline)**
+- When the initial vision call detects ≥ `dense_page_threshold` distinct elements in the response DESCRIPTION, the pipeline automatically crops the image into horizontal strips and re-analyzes each strip independently — giving every figure on a dense page its own full token budget instead of a blended summary
+- `PipelineConfig.dense_page_threshold: int = 3` — controls the minimum element count that triggers re-analysis; set to `0` to disable entirely; respects `MULTIXTRACT_DENSE_PAGE_THRESHOLD` env var
+- `count_inventory_elements(description) -> int` — utility that counts `ELEMENT N:` entries in a vision description; exported from `multixtract.vision`; also importable by users who want to inspect results
+
+**Improved `DEFAULT_SYSTEM_PROMPT` (all vision providers)**
+- Three-step structure: **INVENTORY** (enumerate every distinct visual element before describing anything, one line per element, never collapse separate figures), **per-ELEMENT descriptions** (typed rules for chart/table/diagram/photograph/text-block/screenshot/map/other), and **SELF-AUDIT** (cross-check that every numeric value in OCR_TEXT appears in the element descriptions)
+- Fully domain-neutral — no document type or domain-specific logic baked in; works uniformly across PDFs, DOCX, PPTX, XLSX, images, HTML, EPUB, and any other format
+- Parser unchanged: the three-section CAPTION / OCR_TEXT / DESCRIPTION format is preserved
 
 **Directory & batch support**
 - `Pipeline.process_batch(*inputs, max_workers=4)` — process one or more files and/or directories in a single call; thin facade over `BatchProcessor` with failure isolation and resume support
@@ -49,6 +59,19 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changed
 
+**Token defaults raised**
+
+| Provider | Parameter | Before | After |
+|---|---|---|---|
+| `OpenAIVisionModel` / `AzureOpenAIVisionModel` | `max_tokens` | 800 → 1500 | 2500 |
+| `Qwen2VLVisionModel` | `max_new_tokens` | 512 → 1024 | 2048 |
+| `SmolVLMVisionModel` | `max_new_tokens` | 512 → 1024 | 2048 |
+| `Llama32VisionModel` | `max_new_tokens` | 512 → 1024 | 2048 |
+
+Defaults only — users who pass explicit values are unaffected. The 3-step prompt (INVENTORY + per-element typed descriptions + SELF-AUDIT) produces substantially longer responses than the previous prompt, particularly when pages contain tables that are transcribed as full Markdown. The prior 1500/1024 defaults were insufficient for dense pages and caused silent truncation mid-DESCRIPTION.
+
+- **`parse_vision_response` description join**: description buffer lines now joined with `\n` (was `" "`); caption and OCR text continue to join with spaces — preserves Markdown table structure and `ELEMENT N:` block boundaries in the stored description
+- **`_run_vision` degradation tracking**: partial crop failures (some strips succeed, some fail) are now recorded in `ExtractionResult.degradations` with `stage="vision_crop"` and an `"N/M crops failed"` message, consistent with the existing degradation schema
 - **OpenAI SDK version constraint**: `openai>=1.57.0,<4.0` (was `<3.0`) — aligns with current OpenAI model releases
 - **`VisionModel.analyze` protocol**: raises on failure instead of returning an empty `VisionResult`; hand-rolled `try/except` removed from `OpenAIVisionModel.analyze`
 - **Retry handling**: removed hand-rolled `_retry` / `_is_permanent` from OpenAI providers; SDK retry is strictly more correct (correct 4xx/5xx discrimination, header-aware sleep, no double-retry compounding)
@@ -56,7 +79,20 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **`count_inventory_elements` double-counting** — the 3-step prompt produces `ELEMENT N:` labels in both the INVENTORY list and the per-element detail sections; a page with N real elements therefore contains 2N matching lines. The function previously counted raw occurrences, returning 2N and causing the dense-page crop pass to split the image into twice as many strips as needed. Fixed by deriving the element count from the highest sequential index seen (`max(N)`) rather than the occurrence count — correct regardless of how many times each label appears across INVENTORY and detail sections.
+- **Dense-page merge labels** — `_crop_and_reanalyze` previously labeled each crop's merged description with `ELEMENT N: {description}`, colliding with the `ELEMENT N:` markers already present inside each crop's own INVENTORY and detail content. Changed to neutral `--- Strip N / M ---` section headers, which are orthogonal to the prompt's internal structure and do not interfere with any future `count_inventory_elements` call on the merged result.
+- `count_inventory_elements` ignores template placeholder lines (`ELEMENT 1: <type: ...>`) that a prompt-parroting model may echo verbatim — prevents false triggers of the dense-page re-analysis pass
+- Dense-page crop pass: `_MIN_CROP_STRIP_HEIGHT = 50 px` guard — images too short to split into meaningful strips are skipped rather than sending degenerate 1-pixel strips to the vision model
+- Excel hyperlink extraction: full URLs now stored by combining `Hyperlink.target` + `.location`; hyperlink map built before the row loop; hidden-column URLs excluded; external URLs inlined as `display (url)`; `chunk_document` skips the redundant `Links:` block for xlsx pages
 - `examples/azure_ai_search/ingest.py`: field names corrected (`id`/`content_vector` — were `chunk_id`/`embedding`); spurious `file_path=`/`file_name=` kwargs removed from `Pipeline.process()` call
+
+### Tests
+
+- Added `test_count_inventory_elements_full_prompt_format_not_doubled` — pins that a 3-element full-format DESCRIPTION (INVENTORY + detail sections) returns `3`, not `6`; directly covers the double-count regression
+- Added `test_count_inventory_elements_full_format_single_element` and `test_count_inventory_elements_full_format_five_elements` — boundary and scale coverage for the same contract
+- Updated `test_dense_page_reanalysis_triggered` to use the full prompt-format description (INVENTORY + detail sections) rather than an inventory-only stub; asserts that exactly 3 crop calls are made (not 6) and that merged output uses `Strip N` section headers
+- Updated `test_dense_page_image_bytes_freed_after_vision` to use full-format description for the same reason
+- Fixed three pre-existing test failures: xlsx extractor mock updated for `values_only=False`; CLI provider tests replaced monkeypatching with real instantiation; batch backpressure test corrected window size and `path.stem` crash
 
 ## [0.1.2] — 2026-08-15
 

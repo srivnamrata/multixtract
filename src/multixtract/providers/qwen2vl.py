@@ -48,7 +48,7 @@ class Qwen2VLVisionModel(VisionModel):
         self,
         model_id: str = "Qwen/Qwen2.5-VL-7B-Instruct",
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
-        max_new_tokens: int = 512,
+        max_new_tokens: int = 2048,
         device: Optional[str] = None,
         torch_dtype: str = "bfloat16",
         load_in_4bit: bool = False,

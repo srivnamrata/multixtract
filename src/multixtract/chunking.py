@@ -464,10 +464,13 @@ def chunk_document(
         else:
             # Append hyperlinks to the text buffer so URLs are searchable.
             # Join with " | " to stay on one line and not fragment sentence splitter.
+            # xlsx pages use List[Dict] hyperlinks — those URLs are already inlined
+            # into the cell text, so skipping the Links: block avoids double emission.
+            # Non-xlsx pages use List[str] — append as before.
             page_txt: str = page.get("txt") or ""
-            hyperlinks: List[str] = page.get("hyperlinks") or []
-            if hyperlinks:
-                link_line = "Links: " + " | ".join(hyperlinks)
+            hyperlinks = page.get("hyperlinks") or []
+            if hyperlinks and not isinstance(hyperlinks[0], dict):
+                link_line = "Links: " + " | ".join(h for h in hyperlinks if h)
                 page_txt = f"{page_txt}\n\n{link_line}" if page_txt else link_line
 
             text_splits = _splits_from_buffer(

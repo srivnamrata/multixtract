@@ -249,27 +249,26 @@ def test_hidden_col_indices_invalid_letter_skipped():
 
 
 # ---------------------------------------------------------------------------
-# extractors/excel.py — _extract_hyperlinks: mid-iteration exception  line 126
+# extractors/excel.py — hyperlink_map: mid-iteration exception is swallowed
 # ---------------------------------------------------------------------------
 
-from multixtract.extractors.excel import _extract_hyperlinks  # noqa: E402
+from multixtract.extractors.excel import _full_link_url  # noqa: E402
 
 
-def test_extract_hyperlinks_mid_iter_exception_partial_results():
-    """An exception during hyperlinks iteration is swallowed; partial results kept."""
+def test_full_link_url_combines_target_and_location():
+    """_full_link_url joins target + location into a complete URL."""
+    hl = SimpleNamespace(target="https://host/stages/", location="/workspace/123")
+    assert _full_link_url(hl) == "https://host/stages/#/workspace/123"
 
-    class BrokenIter:
-        def __iter__(self):
-            yield SimpleNamespace(target="https://ok.example.com/")
-            raise RuntimeError("mid-iteration failure")
 
-    class FakeWS:
-        @property
-        def hyperlinks(self):
-            return BrokenIter()
+def test_full_link_url_strips_existing_fragment_before_location():
+    """Existing '#' in target is stripped before appending location."""
+    hl = SimpleNamespace(target="https://host/page#old", location="new")
+    assert _full_link_url(hl) == "https://host/page#new"
 
-    urls = _extract_hyperlinks(FakeWS())
-    assert "https://ok.example.com/" in urls
+
+def test_full_link_url_returns_empty_for_none():
+    assert _full_link_url(None) == ""
 
 
 # ---------------------------------------------------------------------------

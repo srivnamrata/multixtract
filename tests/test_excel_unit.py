@@ -25,17 +25,16 @@ def test_sheet_to_text_renders_header_and_rows():
 
 def test_trim_trailing_empty_cols_removes_sparse_tail():
     rows: List[Tuple] = [
-        ("A", "B", None, None, None),
-        ("1", "2", None, None, None),
+        ("A", "B", "", "", ""),
+        ("1", "2", "", "", ""),
     ]
     trimmed = excel_ext._trim_trailing_empty_cols(rows)
     assert all(len(r) == 2 for r in trimmed)
 
 
 def test_trim_trailing_empty_cols_all_empty_returns_empty():
-    rows: List[Tuple] = [(None, None), (None, None)]
+    rows: List[Tuple] = [("", ""), ("", "")]
     trimmed = excel_ext._trim_trailing_empty_cols(rows)
-    # All rows are blank — sheet has no data, return empty list
     assert trimmed == []
 
 
@@ -54,41 +53,29 @@ def test_hidden_col_indices_no_attr_returns_empty():
 
 
 # ---------------------------------------------------------------------------
-# _extract_hyperlinks
+# _full_link_url
 # ---------------------------------------------------------------------------
 
-def test_extract_hyperlinks_deduplicates():
-    class FakeHL:
-        target = "https://example.com/doc"
-
-    class FakeWS:
-        hyperlinks = [FakeHL(), FakeHL()]  # duplicate
-
-        def iter_rows(self):
-            return []
-
-    urls = excel_ext._extract_hyperlinks(FakeWS())
-    assert urls == ["https://example.com/doc"]
+def test_full_link_url_combines_target_and_location():
+    from types import SimpleNamespace
+    hl = SimpleNamespace(target="https://host/stages/", location="/workspace/123")
+    assert excel_ext._full_link_url(hl) == "https://host/stages/#/workspace/123"
 
 
-def test_extract_hyperlinks_fallback_to_cell_attr():
-    """When ws.hyperlinks raises, cell-level hyperlinks must be collected."""
-    class FakeLink:
-        target = "https://cell.example.com/"
+def test_full_link_url_strips_existing_fragment_before_location():
+    from types import SimpleNamespace
+    hl = SimpleNamespace(target="https://host/page#old", location="new")
+    assert excel_ext._full_link_url(hl) == "https://host/page#new"
 
-    class FakeCell:
-        hyperlink = FakeLink()
 
-    class FakeWS:
-        @property
-        def hyperlinks(self):
-            raise AttributeError("not available")
+def test_full_link_url_target_only():
+    from types import SimpleNamespace
+    hl = SimpleNamespace(target="https://example.com/", location="")
+    assert excel_ext._full_link_url(hl) == "https://example.com/"
 
-        def iter_rows(self):
-            yield [FakeCell()]
 
-    urls = excel_ext._extract_hyperlinks(FakeWS())
-    assert "https://cell.example.com/" in urls
+def test_full_link_url_returns_empty_for_none():
+    assert excel_ext._full_link_url(None) == ""
 
 
 # ---------------------------------------------------------------------------
@@ -182,46 +169,13 @@ def test_docx_page_no_kind_no_prefix():
 
 
 # ---------------------------------------------------------------------------
-# _extract_hyperlinks: fast-path-only behaviour
+# _full_link_url: internal link (location only)
 # ---------------------------------------------------------------------------
 
-def test_extract_hyperlinks_fast_path_no_fallback_iteration():
-    """When ws.hyperlinks succeeds, iter_rows must not be called at all."""
-    class FakeHL:
-        target = "https://fast.example.com/"
-
-    calls = []
-
-    class FakeWS:
-        hyperlinks = [FakeHL()]
-
-        def iter_rows(self):
-            calls.append(True)
-            return iter([])
-
-    urls = excel_ext._extract_hyperlinks(FakeWS())
-    assert "https://fast.example.com/" in urls
-    assert not calls, "iter_rows must not be called when ws.hyperlinks succeeds"
-
-
-def test_extract_hyperlinks_fallback_only_when_fast_path_fails():
-    """When ws.hyperlinks raises, the per-cell fallback must be used."""
-    class FakeLink:
-        target = "https://fallback.example.com/"
-
-    class FakeCell:
-        hyperlink = FakeLink()
-
-    class FakeWS:
-        @property
-        def hyperlinks(self):
-            raise AttributeError("not available")
-
-        def iter_rows(self):
-            yield [FakeCell()]
-
-    urls = excel_ext._extract_hyperlinks(FakeWS())
-    assert "https://fallback.example.com/" in urls
+def test_full_link_url_location_only_returns_hash_prefix():
+    from types import SimpleNamespace
+    hl = SimpleNamespace(target="", location="Sheet2!A1")
+    assert excel_ext._full_link_url(hl) == "#Sheet2!A1"
 
 
 # ---------------------------------------------------------------------------

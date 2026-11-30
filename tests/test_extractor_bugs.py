@@ -722,8 +722,18 @@ def _run_excel_extract(sheet_media_map, converted_map, filter_returns):
     pil_mod = MagicMock()
     pil_mod.Image = pil_image_mod
 
+    def _make_cell(value, coord):
+        c = MagicMock()
+        c.value = value
+        c.coordinate = coord
+        c.hyperlink = None
+        return c
+
     mock_ws = MagicMock()
-    mock_ws.iter_rows.return_value = [("Col1", "Col2"), ("val1", "val2")]
+    mock_ws.iter_rows.return_value = [
+        [_make_cell("Col1", "A1"), _make_cell("Col2", "B1")],
+        [_make_cell("val1", "A2"), _make_cell("val2", "B2")],
+    ]
     mock_ws.sheet_state = "visible"
     mock_ws.column_dimensions = {}
     mock_ws.hyperlinks = []
