@@ -116,6 +116,59 @@ def _full_link_url(h) -> str:
 
 
 
+def _extract_hyperlinks(ws, hidden_cols: Set[int]) -> List[Dict[str, str]]:
+    """Extract sheet-level hyperlinks from a worksheet.
+
+    Returns ``[{"cell": "A1", "target": "https://...", "display": "text"}]``.
+
+    Only the sheet-level collection (``ws._hyperlinks`` / ``ws.hyperlinks``) is
+    consulted here.  ``display`` is set to ``link.display`` when present,
+    otherwise to an empty string — the caller fills it from ``cell.value`` during
+    the row loop, where cell objects are already available (display chain:
+    ``link.display → cell.value → url``).
+
+    Cell-level fallback (``cell.hyperlink``) is handled in the row loop in
+    ``_extract_xlsx`` — moving it here would require a second full ``iter_rows``
+    traversal of the same worksheet.
+
+    Internal links (``#fragment``) and cells in hidden columns are excluded.
+    """
+    try:
+        from openpyxl.utils import column_index_from_string as _col_idx
+    except ImportError:
+        _col_idx = None
+
+    def _col_0(coord: str) -> int:
+        letters = "".join(c for c in coord if c.isalpha())
+        if _col_idx and letters:
+            try:
+                return _col_idx(letters) - 1  # 0-based
+            except Exception:
+                pass
+        return -1
+
+    result: List[Dict[str, str]] = []
+
+    # Try private attribute first (openpyxl 3.x) then the public alias.
+    sheet_level = getattr(ws, "_hyperlinks", None) or getattr(ws, "hyperlinks", None) or []
+    try:
+        for link in sheet_level:
+            ref = str(getattr(link, "ref", "") or "").strip()
+            url = _full_link_url(link)
+            if not url or url.startswith("#") or not ref:
+                continue
+            col = _col_0(ref)
+            if col >= 0 and col in hidden_cols:
+                continue
+            raw_display = getattr(link, "display", None)
+            display = str(raw_display).strip() if raw_display else ""
+            result.append({"cell": ref, "target": url, "display": display})
+    except Exception:
+        pass
+
+    return result
+
+
 def _named_ranges_text(wb) -> str:
     """Build a plain-text block of all workbook-level named ranges.
 
@@ -373,76 +426,80 @@ class ExcelExtractor:
                 # Determine hidden columns (0-based indices) before iterating rows.
                 hidden_cols = _hidden_col_indices(ws)
 
-                # Build complete hyperlink map from ws.hyperlinks — a workbook-level
-                # collection with no row/col bounds, so it captures every link on
-                # the sheet regardless of position. The row loop uses this map only
-                # for inlining text; sheet_links is derived from the map directly.
-                hyperlink_map: Dict[str, str] = {}
-                try:
-                    for hl in (ws.hyperlinks or []):
-                        ref = getattr(hl, "ref", None)
-                        if ref:
-                            url = _full_link_url(hl)
-                            if url:
-                                hyperlink_map[ref] = url
-                except Exception:
-                    pass
+                # Sheet-level hyperlinks: coord → {target, display}.
+                # display may be "" when link.display is absent — enriched from
+                # cell.value during the row loop below.
+                sheet_links: List[Dict[str, str]] = _extract_hyperlinks(ws, hidden_cols)
+                # target map used for URL inlining and cell-level dedup
+                hyperlink_map: Dict[str, str] = {
+                    lnk["cell"]: lnk["target"] for lnk in sheet_links
+                }
+                # display map — populated from sheet_links, then enriched/extended
+                # during the row loop with cell.value fallback and cell-level links
+                display_map: Dict[str, str] = {
+                    lnk["cell"]: lnk["display"] for lnk in sheet_links
+                }
 
-                # Build sheet_links from the complete map, excluding hidden columns.
-                # Column letter is extracted from the coordinate (e.g. "E2" → "E").
-                try:
-                    from openpyxl.utils import column_index_from_string
-                    sheet_links: List[Dict[str, str]] = [
-                        {"cell": coord, "target": url, "display": url}
-                        for coord, url in hyperlink_map.items()
-                        if not url.startswith("#")
-                        and column_index_from_string(
-                            "".join(c for c in coord if c.isalpha())
-                        ) - 1 not in hidden_cols
-                    ]
-                except Exception:
-                    sheet_links = [
-                        {"cell": coord, "target": url, "display": url}
-                        for coord, url in hyperlink_map.items()
-                        if not url.startswith("#")
-                    ]
-
-                # Row loop: read cell values; inline URLs when the sheet has hyperlinks.
-                # values_only=False is only needed when there are hyperlinks to inline
-                # (cell.coordinate lookup); sheets with none use the faster values_only=True.
+                # Single row loop — always values_only=False so cell.coordinate
+                # and cell.hyperlink are accessible for inlining and cell-level
+                # hyperlink collection.  This is the only iter_rows call on this
+                # worksheet; the previous cell-level fallback scan in
+                # _extract_hyperlinks has been removed to avoid a double traversal.
                 raw_rows: List[Tuple] = []
                 truncated = False
-                if hyperlink_map:
-                    for i, row in enumerate(ws.iter_rows(values_only=False)):
-                        if i >= _MAX_ROWS_PER_SHEET:
-                            truncated = True
-                            break
-                        row_values: List[str] = []
-                        for col_idx, cell in enumerate(row[:_MAX_COLS_READ]):
-                            txt = str(cell.value).strip() if cell.value is not None else ""
-                            if col_idx not in hidden_cols:
-                                url = hyperlink_map.get(cell.coordinate, "")
-                                if url and not url.startswith("#"):
-                                    txt = f"{txt} ({url})" if txt else url
-                            row_values.append(txt)
-                        if hidden_cols:
-                            row_values = [v for j, v in enumerate(row_values) if j not in hidden_cols]
-                        raw_rows.append(tuple(row_values))
-                else:
-                    for i, row in enumerate(ws.iter_rows(values_only=True)):
-                        if i >= _MAX_ROWS_PER_SHEET:
-                            truncated = True
-                            break
-                        capped = tuple(
-                            str(v).strip() if v is not None else ""
-                            for v in row[:_MAX_COLS_READ]
-                        )
-                        if hidden_cols:
-                            capped = tuple(v for j, v in enumerate(capped) if j not in hidden_cols)
-                        raw_rows.append(capped)
+                for i, row in enumerate(ws.iter_rows(values_only=False)):
+                    if i >= _MAX_ROWS_PER_SHEET:
+                        truncated = True
+                        break
+                    row_values: List[str] = []
+                    for col_idx, cell in enumerate(row[:_MAX_COLS_READ]):
+                        txt = str(cell.value).strip() if cell.value is not None else ""
+                        if col_idx not in hidden_cols:
+                            coord = cell.coordinate
+
+                            # Cell-level hyperlink fallback: collect links that
+                            # openpyxl registered only on the cell, not in the
+                            # sheet-level collection.  Also enriches display_map
+                            # for sheet-level links whose link.display was absent.
+                            if cell.hyperlink:
+                                cell_url = _full_link_url(cell.hyperlink)
+                                if cell_url and not cell_url.startswith("#"):
+                                    if coord not in hyperlink_map:
+                                        hyperlink_map[coord] = cell_url
+                                        raw_display = getattr(cell.hyperlink, "display", None)
+                                        display_map[coord] = (
+                                            str(raw_display).strip() if raw_display
+                                            else txt or cell_url
+                                        )
+                                    elif not display_map.get(coord):
+                                        # Sheet-level link had no display text —
+                                        # fill from cell.value (better than URL).
+                                        display_map[coord] = txt or hyperlink_map[coord]
+
+                            url = hyperlink_map.get(coord, "")
+                            if url:
+                                txt = f"{txt} ({url})" if txt else url
+                        row_values.append(txt)
+                    if hidden_cols:
+                        row_values = [v for j, v in enumerate(row_values) if j not in hidden_cols]
+                    raw_rows.append(tuple(row_values))
+
+                # Rebuild sheet_links now that display_map is fully enriched and
+                # hyperlink_map includes any cell-level additions.
+                # No filtering needed here: _extract_hyperlinks already excluded
+                # internal (#) links and hidden-column sheet-level entries, and the
+                # cell-level branch above only adds to hyperlink_map when the cell is
+                # not hidden and the URL is not an internal link.
+                sheet_links = [
+                    {
+                        "cell": coord,
+                        "target": url,
+                        "display": display_map.get(coord) or url,
+                    }
+                    for coord, url in hyperlink_map.items()
+                ]
 
                 rows = _trim_trailing_empty_cols(raw_rows)
-                hyperlinks = sheet_links
                 sheet_txt = _sheet_to_text(name, rows, truncated=truncated)
 
                 # Append named ranges to the first sheet so they are indexed
@@ -458,7 +515,7 @@ class ExcelExtractor:
                     "title":      name,
                     "txt":        sheet_txt,
                     "tables":     [],
-                    "hyperlinks": hyperlinks,
+                    "hyperlinks": sheet_links,
                     "imgs":       [],
                 })
         finally:
