@@ -268,8 +268,11 @@ def build_index_document(
     metadata   = chunk.get("metadata", {})
 
     safe_id = safe_index_key(chunk_id)
-    # "19_093_J_FB__p1_text_0" → "19_093_J_FB"
-    doc_id = chunk_id.split("__")[0] if "__" in chunk_id else chunk_id
+    # Prefer the explicit doc_id stamped by chunk_document; fall back to
+    # parsing chunk_id for chunks produced by older code that lacked the field.
+    doc_id = chunk["doc_id"] if "doc_id" in chunk else safe_index_key(
+        chunk_id.split("__")[0] if "__" in chunk_id else chunk_id
+    )
 
     file_name = header.get("file_name", "")
     file_type = (
@@ -358,6 +361,7 @@ def chunk_document(
     image_embeddings: Optional[Dict[str, List[float]]] = None,
     target_tokens: int = CHUNK_TARGET_TOKENS,
     overlap_tokens: int = CHUNK_OVERLAP_TOKENS,
+    doc_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Split an assembled document dict into granular chunks.
 
@@ -377,9 +381,13 @@ def chunk_document(
             chunks (avoids re-embedding).
         target_tokens: Target token count per text chunk (default 500).
         overlap_tokens: Overlap token count between chunks (default 50).
+        doc_id: Document identifier stamped onto every chunk so callers can
+            group chunks without parsing ``chunk_id``.  Defaults to
+            ``base_name`` when omitted.
     """
     chunks: List[Dict[str, Any]] = []
     image_embeddings = image_embeddings or {}
+    _doc_id = safe_index_key(doc_id if doc_id else base_name)
 
     for page in document.get("pgs", []):
         page_num   = page["pg_num"]
@@ -431,6 +439,7 @@ def chunk_document(
                             "chunk_id":   safe_index_key(
                                 f"{base_name}__p{page_num}_text_{running_txt_idx}"
                             ),
+                            "doc_id":     _doc_id,
                             "chunk_type": "text",
                             "pg_num":     page_num,
                             "chunk_idx":  running_txt_idx,
@@ -447,6 +456,7 @@ def chunk_document(
                             "chunk_id":   safe_index_key(
                                 f"{base_name}__p{page_num}_table_{running_tbl_idx}"
                             ),
+                            "doc_id":     _doc_id,
                             "chunk_type": "table",
                             "pg_num":     page_num,
                             "chunk_idx":  running_tbl_idx,
@@ -483,6 +493,7 @@ def chunk_document(
                     token_cnt = count_tokens(content)
                 chunks.append({
                     "chunk_id":   safe_index_key(f"{base_name}__p{page_num}_text_{split_index}"),
+                    "doc_id":     _doc_id,
                     "chunk_type": "text",
                     "pg_num":     page_num,
                     "chunk_idx":  split_index,
@@ -499,6 +510,7 @@ def chunk_document(
                 content = f"{context}\n\n{md}" if context else md
                 chunks.append({
                     "chunk_id":   safe_index_key(f"{base_name}__p{page_num}_table_{table_idx}"),
+                    "doc_id":     _doc_id,
                     "chunk_type": "table",
                     "pg_num":     page_num,
                     "chunk_idx":  table_idx,
@@ -521,6 +533,7 @@ def chunk_document(
             image_id  = img_meta.get("img_id", "")
             chunks.append({
                 "chunk_id":   safe_index_key(f"{base_name}__p{page_num}_image_{img_index}"),
+                "doc_id":     _doc_id,
                 "chunk_type": "image",
                 "pg_num":     page_num,
                 "chunk_idx":  img_index,

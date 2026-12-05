@@ -64,12 +64,17 @@ def _crop_and_reanalyze(
         ``None`` if the image cannot be opened or all strips failed.
       * ``failed_count`` is the number of strip calls that raised an exception.
     """
-    try:
-        import io as _io
-        from PIL import Image
-        from .interfaces import VisionResult
+    import io as _io
+    from PIL import Image
+    from .interfaces import VisionResult
 
+    try:
         img = Image.open(_io.BytesIO(image_bytes)).convert("RGB")
+    except Exception as exc:
+        log.warning("dense-page re-analysis: could not open image: %s", exc)
+        return None, 0
+
+    try:
         w, h = img.size
         strip_h = h // n_elements
 
@@ -78,7 +83,6 @@ def _crop_and_reanalyze(
                 "dense-page pass: image too short (%dpx) for %d strips (min %dpx each) — skipping",
                 h, n_elements, _MIN_CROP_STRIP_HEIGHT,
             )
-            img.close()
             return None, 0
 
         merged_captions: List[str] = []
@@ -89,14 +93,12 @@ def _crop_and_reanalyze(
         for i in range(n_elements):
             y0 = i * strip_h
             y1 = h if i == n_elements - 1 else (i + 1) * strip_h
-            crop = img.crop((0, y0, w, y1))
-            buf = _io.BytesIO()
-            crop.save(buf, format="PNG")
-            crop_bytes = buf.getvalue()
-            crop.close()
-
             strip_num = i + 1
+            crop = img.crop((0, y0, w, y1))
             try:
+                buf = _io.BytesIO()
+                crop.save(buf, format="PNG")
+                crop_bytes = buf.getvalue()
                 vr = vision_model.analyze(crop_bytes, "png")
                 if vr.caption:
                     merged_captions.append(vr.caption)
@@ -109,8 +111,8 @@ def _crop_and_reanalyze(
             except Exception as exc:
                 failed_count += 1
                 log.warning("dense-page crop: strip %d/%d failed: %s", strip_num, n_elements, exc)
-
-        img.close()
+            finally:
+                crop.close()
 
         if not merged_desc and not merged_ocr:
             return None, failed_count
@@ -121,9 +123,8 @@ def _crop_and_reanalyze(
         result.description = "\n\n".join(merged_desc)
         return result, failed_count
 
-    except Exception as exc:
-        log.warning("dense-page re-analysis failed: %s", exc)
-        return None, 0
+    finally:
+        img.close()
 
 
 @dataclass
@@ -344,17 +345,10 @@ class Pipeline:
         errors: Dict[str, str] = {}
         workers = min(self.config.vision_workers, len(prepared))
 
-        # Snapshot bytes before the parallel loop. bytes_by_id retains a reference
-        # to each image's bytes object for the duration of the vision phase so the
-        # dense-page pass can re-crop any image. The pop() inside the loop removes
-        # the reference from img[] (allowing GC when no dense-page pass is needed)
-        # but the bytes object itself lives until `del bytes_by_id` below.
-        bytes_by_id: Dict[str, bytes] = {
-            img["image_id"]: img["image_bytes"]
-            for img in prepared
-            if img.get("image_bytes")
-        }
-
+        # Image bytes stay in img[] through the pool so the dense-page pass can
+        # re-crop candidates identified from the initial results. Failed-future
+        # bytes are released immediately inside the except handler below.
+        # Non-candidate bytes are released in the post-pool block.
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {
                 pool.submit(
@@ -366,34 +360,45 @@ class Pipeline:
             for fut in as_completed(futures):
                 img = futures[fut]
                 image_id = img["image_id"]
-                img.pop("image_bytes", None)
                 try:
                     results[image_id] = fut.result()
                 except Exception as exc:
                     errors[image_id] = str(exc)
                     log.warning("vision failed for %s: %s", image_id, exc)
+                    img.pop("image_bytes", None)  # free on failure — not needed for dense pass
 
-        # Dense-page pass: re-analyze images where the model detected multiple
-        # distinct elements. Each image is cropped into horizontal strips and
-        # each strip is re-analyzed independently for full per-element coverage.
+        # Dense-page pass: identify candidates from initial results, then release
+        # bytes for all non-candidates before re-analyzing dense ones.
         threshold = self.config.dense_page_threshold
         crop_errors: Dict[str, str] = {}
         if threshold > 0:
-            for image_id, vr in list(results.items()):
+            img_by_id: Dict[str, Dict[str, Any]] = {img["image_id"]: img for img in prepared}
+            dense: Dict[str, int] = {}
+            for image_id, vr in results.items():
                 n = count_inventory_elements(vr.description)
                 if n >= threshold:
-                    raw_bytes = bytes_by_id.get(image_id)
-                    if raw_bytes:
-                        log.info(
-                            "dense-page pass: %s has %d elements — re-analyzing as crops",
-                            image_id, n,
-                        )
-                        refined, failed = _crop_and_reanalyze(raw_bytes, n, self.vision)
-                        if refined is not None:
-                            results[image_id] = refined
-                        if failed:
-                            crop_errors[image_id] = f"{failed}/{n} crops failed"
-        del bytes_by_id
+                    dense[image_id] = n
+            # Release bytes for images that don't need re-cropping.
+            for image_id, img in img_by_id.items():
+                if image_id not in dense:
+                    img.pop("image_bytes", None)
+
+            for image_id, n in dense.items():
+                img = img_by_id[image_id]
+                raw_bytes = img.pop("image_bytes", None)
+                if raw_bytes:
+                    log.info(
+                        "dense-page pass: %s has %d elements — re-analyzing as crops",
+                        image_id, n,
+                    )
+                    refined, failed = _crop_and_reanalyze(raw_bytes, n, self.vision)
+                    if refined is not None:
+                        results[image_id] = refined
+                    if failed:
+                        crop_errors[image_id] = f"{failed}/{n} crops failed"
+        else:
+            for img in prepared:
+                img.pop("image_bytes", None)
 
         errors.update(crop_errors)
         return results, errors

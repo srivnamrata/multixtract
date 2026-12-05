@@ -155,22 +155,25 @@ class InputResolver:
     def iter_paths(self, inputs: Sequence[str]) -> Iterator[Path]:
         """Yield discovered paths for all *inputs* in order, lazily.
 
-        Directories are walked depth-first via ``rglob``; files are emitted
-        directly.  No deduplication is performed — callers that need it should
-        wrap this iterator with a ``seen`` set.
+        Deduplicates by resolved absolute path so overlapping inputs (e.g. a
+        directory and a file inside it) never process the same document twice.
         """
+        seen: set[Path] = set()
         for token in inputs:
             source = self.resolve_one(token)
             if source is None:
                 continue
-            yield from source.iter_paths()
+            for path in source.iter_paths():
+                if path not in seen:
+                    seen.add(path)
+                    yield path
 
     def collect(self, inputs: Sequence[str]) -> list[Path]:
         """Materialise all discovered paths into a list.
 
         Prefer ``iter_paths`` for large trees.  ``collect`` is provided as a
         convenience for callers that genuinely need the full list upfront
-        (e.g. progress counters, deduplication passes).
+        (e.g. progress counters).
         """
         return list(self.iter_paths(inputs))
 

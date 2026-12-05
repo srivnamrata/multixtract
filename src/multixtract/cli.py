@@ -25,6 +25,9 @@ import os
 import sys
 
 
+_PROVIDER_CHOICES = ("auto", "openai", "azure-openai", "none")
+
+
 def main() -> None:
     from . import __version__
 
@@ -51,12 +54,13 @@ def main() -> None:
     )
     parser.add_argument(
         "--provider",
-        choices=("openai", "azure-openai", "none"),
-        default=os.getenv("MULTIXTRACT_PROVIDER", ""),
+        choices=_PROVIDER_CHOICES,
+        default=os.getenv("MULTIXTRACT_PROVIDER", "auto"),
         help=(
-            "AI provider for vision/embeddings. Defaults to auto-detect: "
-            "OpenAI when an API key is supplied, Azure OpenAI when Azure env vars are set, "
-            "otherwise extraction-only."
+            "AI provider for vision/embeddings (default: auto). "
+            "auto: use OpenAI when OPENAI_API_KEY is set, Azure OpenAI when "
+            "AZURE_OPENAI_ENDPOINT is set, otherwise extraction-only. "
+            "none: extraction-only regardless of environment."
         ),
     )
     parser.add_argument(
@@ -111,8 +115,15 @@ def main() -> None:
 
 
 def _resolve_provider(args) -> str:
-    provider = (args.provider or "").strip().lower()
-    if provider:
+    provider = (args.provider or "auto").strip().lower()
+    if provider not in _PROVIDER_CHOICES:
+        logging.warning(
+            "MULTIXTRACT_PROVIDER=%r is not a recognised provider "
+            "(valid: %s) — falling back to auto-detect",
+            provider, ", ".join(sorted(_PROVIDER_CHOICES)),
+        )
+        provider = "auto"
+    if provider != "auto":
         return provider
     if args.api_key or os.getenv("OPENAI_API_KEY", ""):
         return "openai"

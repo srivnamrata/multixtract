@@ -7,14 +7,14 @@ on:
     branches: ["main"]
 
 jobs:
-  # ── Primary test matrix (3.9–3.12, Ubuntu) ──────────────────────────────────
+  # ── Primary test matrix (3.10–3.12, Ubuntu) ─────────────────────────────────
   # Installs core + dev only on PR; heavy format extras added on push to main
   # so PR authors get fast feedback without waiting for PyMuPDF/python-pptx etc.
   test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12"]
 
     steps:
       - uses: actions/checkout@v4

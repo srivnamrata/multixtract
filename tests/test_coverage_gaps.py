@@ -193,7 +193,7 @@ def test_elements_path_total_txt_chunks_pre_stamped():
 
 def test_legacy_path_token_cnt_includes_context_prefix():
     """When a Sheet: prefix is prepended, token_cnt is recomputed to match."""
-    from multixtract.chunking import estimate_tokens
+    from multixtract.chunking import count_tokens
     doc = {
         "pgs": [{
             "pg_num": 1, "kind": "sheet", "title": "Results",
@@ -205,7 +205,7 @@ def test_legacy_path_token_cnt_includes_context_prefix():
     text_chunks = [c for c in chunks if c["chunk_type"] == "text"]
     assert text_chunks, "expected at least one text chunk"
     assert text_chunks[0]["content"].startswith("Sheet: Results")
-    assert text_chunks[0]["token_cnt"] == estimate_tokens(text_chunks[0]["content"])
+    assert text_chunks[0]["token_cnt"] == count_tokens(text_chunks[0]["content"])
 
 
 # ---------------------------------------------------------------------------

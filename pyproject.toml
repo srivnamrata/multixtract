@@ -11,7 +11,7 @@ name = "multixtract"
 dynamic = ["version"]
 description = "Vendor-neutral PDF/document extraction: text, tables, and vision-described images, chunked and embedded for search & RAG."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [{ name = "Namrata Srivastava", email = "srivnamrata@yahoo.co.in" }]
 keywords = [
@@ -34,7 +34,6 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     # Python versions
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -115,7 +114,7 @@ include = ["src/multixtract", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py39"
+target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]

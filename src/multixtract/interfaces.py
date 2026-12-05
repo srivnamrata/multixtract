@@ -34,6 +34,16 @@ class VisionModel(Protocol):
 
     Implement this to plug in any vision-capable model (GPT-4o, Claude,
     Gemini, a local Llama 3.2 Vision, etc.).
+
+    **System prompt contract** — if your implementation uses a custom system
+    prompt, it must use *concrete examples* (not ``<angle-bracket>``
+    placeholders) for the ``ELEMENT N:`` inventory lines.  The pipeline's
+    dense-page detection counts distinct ``ELEMENT N:`` entries in the
+    model's response to decide whether to re-crop the image.  A prompt that
+    uses placeholder syntax (e.g. ``ELEMENT 1: <type> — <description>``)
+    causes weaker models to echo the template verbatim, inflating the element
+    count and triggering unnecessary re-analysis.  Use the format in
+    :data:`~multixtract.vision.DEFAULT_SYSTEM_PROMPT` as a reference.
     """
 
     def analyze(

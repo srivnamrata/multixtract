@@ -36,30 +36,30 @@ DEFAULT_SYSTEM_PROMPT = (
     "content. Respond using EXACTLY the three labelled sections below — "
     "CAPTION, OCR_TEXT, DESCRIPTION — in this order, with nothing before or after.\n\n"
 
-    "CAPTION: <one concise sentence naming the overall image or page>\n\n"
+    "CAPTION: One concise sentence naming the overall image or page.\n\n"
 
-    "OCR_TEXT: <every piece of visible text verbatim — titles, labels, numbers with "
-    "units, axis ticks, legend entries, callouts, table cells, annotations, footnotes; "
-    "separate items with semicolons; write NONE if there is no text>\n\n"
+    "OCR_TEXT: Every piece of visible text verbatim — titles, labels, numbers with "
+    "units, axis ticks, legend entries, callouts, table cells, annotations, footnotes. "
+    "Separate items with semicolons. Write NONE if there is no text.\n\n"
 
     "DESCRIPTION:\n"
-    "INVENTORY — First, list every distinct visual element present. Use one line per "
-    "element. Never collapse two separate charts, tables, or diagrams into one entry.\n"
-    "  ELEMENT 1: <type: chart/table/diagram/photograph/text-block/screenshot/map/other>"
-    " — <one-line factual description>\n"
-    "  ELEMENT 2: <type> — <one-line factual description>\n"
-    "  (continue for every element)\n\n"
-    "Then describe each element in full, labelled ELEMENT 1:, ELEMENT 2:, etc.:\n"
-    "  • Chart or plot — chart type (line/bar/scatter/histogram/etc.), x-axis name and "
-    "unit, y-axis name and unit, approximate data range, number of series or traces, "
-    "reference lines or thresholds, overall trend or pattern.\n"
-    "  • Table — transcribe as a Markdown table with exact column headers; include every "
-    "row; write — for blank cells.\n"
-    "  • Diagram, schematic, or engineering drawing — components and their arrangement, "
-    "flow direction or relationships, any visible dimensions, tolerances, or part labels.\n"
-    "  • Photograph — subject, orientation, notable visible features.\n"
-    "  • Text-block or form — all key-value pairs and numeric fields.\n"
-    "  • Other — describe what is shown and any structured data visible.\n"
+    "INVENTORY — List every distinct visual element, one per line. "
+    "Never collapse two separate charts, tables, or diagrams into one entry. "
+    "Use this exact format for each line:\n"
+    "  ELEMENT 1: bar chart — quarterly revenue 2020-2023\n"
+    "  ELEMENT 2: table — bill of materials with part numbers and quantities\n"
+    "  ELEMENT 3: photograph — front view of assembled PCB\n"
+    "  (continue for every element present)\n\n"
+    "Then describe each element in full under its label ELEMENT 1:, ELEMENT 2:, etc.:\n"
+    "  For a chart or plot — state the chart type, x-axis name and unit, y-axis name "
+    "and unit, approximate data range, number of series, reference lines, overall trend.\n"
+    "  For a table — transcribe as a Markdown table with exact column headers; "
+    "include every row; write — for blank cells.\n"
+    "  For a diagram, schematic, or engineering drawing — describe components and "
+    "arrangement, flow direction, visible dimensions, tolerances, and part labels.\n"
+    "  For a photograph — describe the subject, orientation, and notable visible features.\n"
+    "  For a text-block or form — list all key-value pairs and numeric fields.\n"
+    "  For anything else — describe what is shown and any structured data visible.\n"
     "Do NOT invent details that are not visible in the image.\n\n"
     "SELF-AUDIT — After completing the element descriptions, scan your OCR_TEXT. "
     "Every numeric value and label in OCR_TEXT must appear somewhere in the element "
@@ -69,23 +69,16 @@ DEFAULT_SYSTEM_PROMPT = (
 # Regex to identify ELEMENT N: entries in a DESCRIPTION block.
 #
 # Design note — why max(N) rather than len(matches):
-#   The structured prompt instructs the model to use "ELEMENT N:" labels in TWO
-#   distinct sections within DESCRIPTION:
-#     1. The INVENTORY list  ("ELEMENT 1: chart — bar chart of revenue")
-#     2. The per-element detail blocks ("ELEMENT 1: Bar chart with X-axis = ...")
-#   A page with N real elements therefore produces 2N (or more) "ELEMENT N:"
-#   occurrences.  Counting raw occurrences would return 2N and cause the
-#   dense-page crop pass to slice the image into twice as many strips as needed.
+#   The structured prompt produces "ELEMENT N:" labels in TWO sections:
+#     1. The INVENTORY list  ("ELEMENT 1: bar chart — quarterly revenue")
+#     2. The per-element detail blocks ("ELEMENT 1: Bar chart, x-axis = ...")
+#   A page with N real elements therefore produces 2N+ occurrences. Counting raw
+#   occurrences would return 2N and over-crop. max(N across all matches) == element
+#   count regardless of how many times each label repeats.
 #
-#   The correct quantity — number of distinct elements — equals the highest
-#   sequential index seen.  The model assigns consecutive integers starting at 1,
-#   so max(N across all matches) == element count regardless of how many times
-#   each label appears across the INVENTORY and detail sections.
-#
-# The negative lookahead (?![\s]*<) excludes template placeholder lines such as
-# "ELEMENT 1: <type: chart/table/...>" that a prompt-parroting model echoes
-# verbatim — those are not real inventory entries.
-_INVENTORY_ELEMENT_RE = re.compile(r"ELEMENT\s+(\d+)\s*:\s*(?![\s]*<)", re.IGNORECASE)
+# The prompt uses concrete examples (not angle-bracket placeholders) so the model
+# produces bare text after the colon — no lookahead exclusion is needed.
+_INVENTORY_ELEMENT_RE = re.compile(r"ELEMENT\s+(\d+)\s*:", re.IGNORECASE)
 
 
 def count_inventory_elements(description: str) -> int:
@@ -96,9 +89,6 @@ def count_inventory_elements(description: str) -> int:
     because the structured prompt produces ``ELEMENT N:`` labels in both the
     INVENTORY list and the per-element detail sections — a page with N elements
     produces 2N label occurrences but the highest index is always N.
-
-    Template placeholder lines (e.g. ``ELEMENT 1: <type: chart/...>``) are
-    excluded by the negative lookahead in the regex and do not affect the result.
 
     Returns 0 for empty or ``None`` input.
     """

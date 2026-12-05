@@ -97,7 +97,7 @@ def _run_one(bench: Dict[str, Any]) -> Dict[str, Any]:
     t0 = time.perf_counter()
     doc, prepared = extract_document(str(fixture))
     if bench.get("chunk"):
-        chunk_document(doc, prepared)
+        chunk_document(doc, doc.get("_base_name", "bench"))
     elapsed = time.perf_counter() - t0
 
     return {

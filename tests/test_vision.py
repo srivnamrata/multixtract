@@ -200,23 +200,26 @@ def test_count_inventory_elements_high_numbers():
     assert count_inventory_elements(desc) == 7
 
 
-def test_count_inventory_elements_ignores_template_placeholders():
-    # A model that parrots the prompt may echo "ELEMENT 1: <type: ...>" lines.
-    # These must NOT be counted as real inventory entries.
-    echo_desc = (
-        "ELEMENT 1: <type: chart/table/diagram/...> — <one-line factual description>\n"
-        "ELEMENT 2: <type> — <one-line factual description>"
-    )
-    assert count_inventory_elements(echo_desc) == 0
-
-
-def test_count_inventory_elements_mixed_real_and_placeholder():
-    # Only real entries (not starting with '<') should count.
+def test_count_inventory_elements_concrete_format():
+    # The prompt uses concrete examples, not angle-bracket placeholders.
+    # All ELEMENT N: lines from a well-behaved model response are real entries.
     desc = (
-        "ELEMENT 1: chart — bar chart of Q1 revenue\n"
-        "ELEMENT 2: <type: table/diagram/...> — <one-line factual description>"
+        "ELEMENT 1: bar chart — quarterly revenue 2020-2023\n"
+        "ELEMENT 2: table — bill of materials with part numbers\n"
+        "ELEMENT 3: photograph — front view of assembled PCB"
     )
-    assert count_inventory_elements(desc) == 1
+    assert count_inventory_elements(desc) == 3
+
+
+def test_count_inventory_elements_model_uses_angle_brackets():
+    # A model that wraps real content in angle brackets (e.g. some local models)
+    # should still be counted — the prompt no longer uses <placeholder> syntax
+    # so any angle-bracket content after ELEMENT N: is real output.
+    desc = (
+        "ELEMENT 1: <bar chart of revenue>\n"
+        "ELEMENT 2: <table of quarterly results>"
+    )
+    assert count_inventory_elements(desc) == 2
 
 
 def test_count_inventory_elements_full_prompt_format_not_doubled():

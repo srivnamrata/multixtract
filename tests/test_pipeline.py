@@ -747,17 +747,17 @@ def test_dense_page_image_bytes_freed_after_vision():
     assert "image_bytes" not in img
 
 
-def test_dense_page_placeholder_lines_not_counted():
-    """Template echo lines like 'ELEMENT 1: <type: ...>' must not trigger re-analysis."""
-    # A parroting model might echo the prompt template verbatim
-    echo_description = (
-        "ELEMENT 1: <type: chart/table/diagram/...> — <one-line factual description>\n"
-        "ELEMENT 2: <type> — <one-line factual description>\n"
-        "ELEMENT 3: <type> — <one-line factual description>"
+def test_dense_page_below_threshold_not_recropped():
+    """Descriptions with fewer ELEMENT N: entries than the threshold must not trigger re-analysis."""
+    below_threshold_description = (
+        "ELEMENT 1: bar chart — quarterly revenue\n"
+        "ELEMENT 2: table — regional breakdown\n"
+        "ELEMENT 1: Bar chart. X-axis: Quarter. Y-axis: Revenue.\n"
+        "ELEMENT 2: | Region | Q1 |\n| North | 10 |\n"
     )
     mock_vision = MagicMock()
     mock_vision.analyze.return_value = VisionResult(
-        caption="page", description=echo_description
+        caption="page", description=below_threshold_description
     )
     pipeline = Pipeline(
         vision=mock_vision,
@@ -767,7 +767,7 @@ def test_dense_page_placeholder_lines_not_counted():
 
     pipeline._run_vision([img])
 
-    # Placeholder lines must not be counted as real elements — no crop calls
+    # 2 elements < threshold of 3 — no crop calls
     assert mock_vision.analyze.call_count == 1
 
 

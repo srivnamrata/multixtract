@@ -3,13 +3,22 @@
 Decides which extracted images are worth analyzing. Depends only on Pillow
 and ImageHash — no cloud SDKs.
 
-Filter order (correctness + performance):
-  1. Absolute minimum  — max(w,h) < 20 -> instant reject (no PIL decode)
-  2. PIL decode        — single decode shared by later stages
-  3. pHash compute     — shared by logo detection
-  4. Reference-logo    — highest priority so small logos are tagged, not kept
-  5. Dimension filter  — two-threshold (max & min side)
-  6. Content quality   — solid_color, tiny_icon
+Filter order depends on whether a reference logo directory is configured:
+
+  Without reference images (common path — no PIL decode before dimension check):
+    1. Absolute minimum  — max(w,h) < 20 → instant reject (no PIL decode)
+    2. Dimension filter  — two-threshold, uses caller metadata (no PIL decode)
+    3. PIL decode        — single decode shared by later stages
+    4. pHash compute     — no-op (no reference hashes loaded)
+    5. Content quality   — solid_color, tiny_icon
+
+  With reference images (logo detection active):
+    1. Absolute minimum  — max(w,h) < 20 → instant reject (no PIL decode)
+    2. PIL decode        — needed for pHash
+    3. pHash + logo      — checked before dimension so small logos are
+                           attributed to ref_logo, not dimension
+    4. Dimension filter  — applied after logo check to preserve stat accuracy
+    5. Content quality   — solid_color, tiny_icon
 
 Cross-page dedup is handled by the extractor via xref tracking, not here.
 """
@@ -133,6 +142,13 @@ class ImageFilterPipeline:
             self._filter_stats["dimension"] += 1
             return None
 
+        # When reference images are loaded, defer the dimension check until after
+        # the logo check so small logos are attributed to ref_logo, not dimension.
+        if not self._reference_hashes:
+            if max(width, height) < self.min_image_size or min(width, height) < self.min_image_size_minor:  # noqa: E501
+                self._filter_stats["dimension"] += 1
+                return None
+
         try:
             img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         except Exception:
@@ -147,9 +163,10 @@ class ImageFilterPipeline:
                 self._filter_stats["ref_logo"] += 1
                 return None
 
-            if max(width, height) < self.min_image_size or min(width, height) < self.min_image_size_minor:  # noqa: E501
-                self._filter_stats["dimension"] += 1
-                return None
+            if self._reference_hashes:
+                if max(width, height) < self.min_image_size or min(width, height) < self.min_image_size_minor:  # noqa: E501
+                    self._filter_stats["dimension"] += 1
+                    return None
 
             sample_size = self.SAMPLE_SIZE
             small = img.resize((sample_size, sample_size), Image.Resampling.NEAREST)
