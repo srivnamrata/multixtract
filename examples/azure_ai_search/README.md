@@ -36,5 +36,5 @@ python examples/azure_ai_search/ingest.py report.pdf --query "What is the total 
 
 1. Creates the Azure AI Search index (with HNSW vector field) if it doesn't exist
 2. Runs the full multixtract pipeline: extract → vision (GPT-4o) → chunk → embed
-3. Uploads chunks as search documents with both `content` (keyword) and `embedding` (vector) fields
+3. Uploads chunks as search documents with both `content` (keyword) and `content_vector` (vector) fields via `AzureAISearchFormatter.from_result()`
 4. (Optional) hybrid search + GPT-4o answer over the retrieved context

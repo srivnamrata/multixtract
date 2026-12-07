@@ -14,6 +14,7 @@ vision = OpenAIVisionModel(
     model="gpt-4o",          # or "gpt-4o-mini"
     max_tokens=1024,
     temperature=0.0,
+    max_retries=2,           # SDK-level retries on rate-limit / 5xx (default 2)
 )
 ```
 
@@ -26,6 +27,7 @@ embedder = OpenAIEmbedder(
     api_key="sk-...",
     model="text-embedding-3-large",
     dim=1024,                # 256 / 1024 / 3072
+    max_retries=2,           # SDK-level retries on rate-limit / 5xx (default 2)
 )
 ```
 

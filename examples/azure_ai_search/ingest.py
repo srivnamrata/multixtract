@@ -105,10 +105,10 @@ def query(question: str) -> None:
     results = search_client.search(
         search_text=question,
         vector_queries=[VectorizedQuery(
-            vector=q_vector, k_nearest_neighbors=5, fields="embedding",
+            vector=q_vector, k_nearest_neighbors=5, fields="content_vector",
         )],
         top=5,
-        select=["chunk_id", "content", "pg_num", "chunk_type"],
+        select=["id", "content", "pg_num", "chunk_type"],
     )
     context = "\n\n".join(r["content"] for r in results)
 

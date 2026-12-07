@@ -65,6 +65,7 @@ chunks = chunk_document(
     image_embeddings=None,      # {img_id: vector} to reuse pre-computed embeddings
     target_tokens=500,          # target tokens per text chunk
     overlap_tokens=50,          # overlap tokens between adjacent text chunks
+    doc_id=None,                # explicit doc identifier stamped on every chunk; defaults to base_name
 )
 ```
 
@@ -72,6 +73,7 @@ Each chunk:
 ```python
 {
     "chunk_id":   str,          # deterministic — e.g. "report__p1_text_0"
+    "doc_id":     str,          # document identifier (base_name by default)
     "chunk_type": str,          # "text" | "table" | "image"
     "pg_num":     int,
     "chunk_idx":  int,
@@ -102,7 +104,7 @@ Transforms a raw chunk into a **flat** document ready for Azure AI Search (or an
 {
     # identity
     "id":            str,   # safe_index_key(chunk_id)
-    "doc_id":        str,   # stem of chunk_id before "__"
+    "doc_id":        str,   # from chunk["doc_id"]; falls back to stem of chunk_id for older chunks
     # provenance (from _header)
     "file_name":     str,
     "file_path":     str,
@@ -257,6 +259,7 @@ PipelineConfig(
     reference_img_dir="",
     vision_workers=6,
     embed_text_limit=8000,
+    dense_page_threshold=3,     # re-analyze images with >= N elements as crops; 0 disables
     chunk_target_tokens=500,
     chunk_overlap_tokens=50,
     images_subdir="extracted_images",
@@ -291,6 +294,7 @@ Every field maps to `<prefix><FIELD_NAME_UPPER>`. Integer fields are coerced; ma
 | `MULTIXTRACT_IMAGES_SUBDIR` | `images_subdir` | `"extracted_images"` |
 | `MULTIXTRACT_DOC_JSON_SUBDIR` | `doc_json_subdir` | `"jsons"` |
 | `MULTIXTRACT_IMAGE_JSON_SUBDIR` | `image_json_subdir` | `"image_jsons"` |
+| `MULTIXTRACT_DENSE_PAGE_THRESHOLD` | `dense_page_threshold` | `3` |
 | `MULTIXTRACT_CHUNKS_SUBDIR` | `chunks_subdir` | `"chunks"` |
 | `MULTIXTRACT_INDIVIDUAL_CHUNKS_SUBDIR` | `individual_chunks_subdir` | `"individual_chunks"` |
 
@@ -319,10 +323,11 @@ result = processor.process_paths(iter([Path("a.pdf"), Path("b.pdf")]))
 
 ```python
 BatchConfig(
-    max_workers=4,        # concurrent documents
-    skip_if_exists=True,  # skip docs already in the store
-    split_chunks=False,   # write per-chunk documents after each doc
-    on_progress=None,     # Callable[[Path, ExtractionResult | Exception], None]
+    max_workers=4,          # concurrent documents
+    skip_if_exists=True,    # skip docs already in the store
+    split_chunks=False,     # write per-chunk documents after each doc
+    submission_window=None, # max live+queued futures; defaults to max_workers
+    on_progress=None,       # ProgressCallback — called after every document
 )
 ```
 
@@ -433,6 +438,39 @@ class VisionModel(Protocol):
     ) -> VisionResult: ...
 ```
 
+`analyze` must **raise** on failure — do not return an empty `VisionResult`. The pipeline catches exceptions, records them in `result.degradations` with `stage="vision"`, and continues processing remaining images.
+
+### `ProgressCallback`
+
+```python
+from multixtract.batch import ProgressCallback
+
+class ProgressCallback(Protocol):
+    def __call__(
+        self,
+        path: Path,
+        result_or_exc: ExtractionResult | Exception,
+    ) -> None: ...
+```
+
+Used as the type for `BatchConfig.on_progress`.
+
+### `PipelineLike`
+
+```python
+from multixtract.batch import PipelineLike
+
+class PipelineLike(Protocol):
+    def process(
+        self,
+        doc_path: str,
+        skip_if_exists: bool = True,
+        split_chunks: bool = False,
+    ) -> ExtractionResult: ...
+```
+
+`BatchProcessor` accepts any object satisfying this protocol, not just a concrete `Pipeline`.
+
 ### `VisionResult`
 
 ```python
@@ -488,6 +526,30 @@ register_extractor(MyExtractor(), extensions=[".x"]) # override extensions
 
 default_registry.supported_extensions               # ['.csv', '.doc', '.docx', ...]
 ```
+
+### `get_supported_extensions`
+
+```python
+from multixtract.discovery import get_supported_extensions
+
+exts: frozenset[str] = get_supported_extensions()
+```
+
+Returns the live set of supported extensions from the default registry. Unlike the `SUPPORTED_EXTENSIONS` module attribute (a lazy alias), this function always reflects custom extractors registered after import.
+
+---
+
+## Vision utilities
+
+### `count_inventory_elements`
+
+```python
+from multixtract.vision import count_inventory_elements
+
+n: int = count_inventory_elements(vision_result.description)
+```
+
+Counts the number of distinct `ELEMENT N:` entries in a vision description string. Uses `max(N)` across all matches so the INVENTORY list and per-element detail sections (which both use `ELEMENT N:` labels) don't double-count. Returns `0` for empty or `None` input.
 
 ---
 

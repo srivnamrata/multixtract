@@ -4,99 +4,63 @@ All notable changes to this project will be documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.3] — 2026-11-30
+## [0.1.3] — 2026-12-07
 
 ### Added
 
-**Dense-page re-analysis (vision pipeline)**
-- When the initial vision call detects ≥ `dense_page_threshold` distinct elements in the response DESCRIPTION, the pipeline automatically crops the image into horizontal strips and re-analyzes each strip independently — giving every figure on a dense page its own full token budget instead of a blended summary
-- `PipelineConfig.dense_page_threshold: int = 3` — controls the minimum element count that triggers re-analysis; set to `0` to disable entirely; respects `MULTIXTRACT_DENSE_PAGE_THRESHOLD` env var
-- `count_inventory_elements(description) -> int` — utility that counts `ELEMENT N:` entries in a vision description; exported from `multixtract.vision`; also importable by users who want to inspect results
-
-**Improved `DEFAULT_SYSTEM_PROMPT` (all vision providers)**
-- Three-step structure: **INVENTORY** (enumerate every distinct visual element before describing anything, one line per element, never collapse separate figures), **per-ELEMENT descriptions** (typed rules for chart/table/diagram/photograph/text-block/screenshot/map/other), and **SELF-AUDIT** (cross-check that every numeric value in OCR_TEXT appears in the element descriptions)
-- Fully domain-neutral — no document type or domain-specific logic baked in; works uniformly across PDFs, DOCX, PPTX, XLSX, images, HTML, EPUB, and any other format
-- Parser unchanged: the three-section CAPTION / OCR_TEXT / DESCRIPTION format is preserved
-
-**Directory & batch support**
-- `Pipeline.process_batch(*inputs, max_workers=4)` — process one or more files and/or directories in a single call; thin facade over `BatchProcessor` with failure isolation and resume support
-- `BatchProcessor` — concurrent document processor; accepts `FileSource`, `DirectorySource`, custom `DocumentSource`, or a raw `Iterator[Path]`; entry points: `process_inputs()`, `process_source()`, `process_paths()`
-- `BatchConfig(max_workers, skip_if_exists, split_chunks, on_progress)` — tuning knobs for `BatchProcessor`
-- `BatchResult(succeeded, failed, skipped, failures, total)` — aggregate outcome of a batch run
-- `DocumentFailure(path, error)` — per-document failure record
-- `InputResolver` / `FileSource` / `DirectorySource` / `discover()` — lazy recursive discovery of supported documents from mixed file/directory inputs
-- `SUPPORTED_EXTENSIONS` — frozenset of all file extensions the default registry handles
-- CLI extended to accept directories and mixed inputs (`multixtract report.pdf ./docs ./more`)
-- CLI `--workers N` flag — max concurrent documents (default: 4)
-
-**Formatters (`multixtract.formatters`)**
-- `AzureAISearchFormatter.from_result(result, timestamp, skip_empty)` — converts an in-process `ExtractionResult` to a list of flat Azure AI Search documents
-- `AzureAISearchFormatter.from_chunks_file(chunks_data, timestamp, skip_empty)` — same, but from a `_chunks.json` dict (post-processing / offline path)
-- `AzureAISearchFormatter.index_schema(index_name, vector_dim)` — returns a fully configured `azure-search-documents` `SearchIndex` object with hybrid (keyword + vector) fields; deferred import so `azure-search-documents` is not required unless this method is called
-
-**Structured error tracking**
-- `ExtractionResult.degradations: list[dict]` — partial failures that did not abort the run; each entry: `{"stage": "vision"|"embed_image"|"embed_chunk", "id": str, "error": str|None}`; populated by `Pipeline.process()` from three sources: vision exceptions, `None` image embeddings, `None` chunk embeddings
-- `VisionModel.analyze` protocol contract updated: providers now **raise on failure** (previously "must not raise") — the pipeline coordinator catches and records errors in `degradations`
-
-**Progress callbacks**
-- `BatchConfig.on_progress: Callable[[Path, ExtractionResult | Exception], None] | None` — called after every document completes (succeeded, skipped, or failed); receives the `Path` and the result or exception; callback exceptions are caught and logged as warnings so a crashing callback never aborts a batch
-
-**`PipelineConfig.from_env(prefix="MULTIXTRACT_")`**
-- Classmethod that reads `MULTIXTRACT_<FIELD_NAME_UPPER>` environment variables and returns a `PipelineConfig` with those values applied; integer fields are coerced; malformed or absent vars fall back to dataclass defaults; prefix is configurable
-
-**Token counting**
-- `count_tokens(text) -> int` — tiktoken-based token count (`cl100k_base`) when `tiktoken` is installed; falls back to the fast heuristic; used for all final `token_cnt` stamps on chunks
-- `estimate_tokens(text) -> int` — fast heuristic (unchanged); retained for the splitting hot path
-- New optional extra `[tiktoken]`: `pip install "multixtract[tiktoken]"`
-- Both exported from top-level `multixtract`
-
-**Reliability**
-- `OpenAIVisionModel(max_retries=2)` and `OpenAIEmbedder(max_retries=2)` — `max_retries` forwarded directly to the OpenAI SDK client constructor; SDK handles `Retry-After`/`retry-after-ms` headers, exponential backoff, and ±25% jitter at the HTTP layer
-- `AzureOpenAIVisionModel(max_retries=2)` and `AzureOpenAIEmbedder(max_retries=2)` — same, via `AzureOpenAI(max_retries=max_retries)`
-
-**Content deduplication**
-- Image chunks: `_deduplicate_image_content` now applied inside `build_image_content` (creation time) so stored chunks are always clean; `build_index_document` retains a defensive pass for external/older `_chunks.json` files
+- **Dense-page re-analysis** — when the initial vision call detects ≥ `dense_page_threshold` elements, the pipeline crops the image into horizontal strips and re-analyzes each independently; `PipelineConfig.dense_page_threshold: int = 3` (env `MULTIXTRACT_DENSE_PAGE_THRESHOLD`; `0` disables)
+- **`count_inventory_elements(description) -> int`** — counts distinct `ELEMENT N:` entries in a vision description; exported from `multixtract.vision`
+- **`DEFAULT_SYSTEM_PROMPT`** — three-step structure: INVENTORY (one line per visual element), per-ELEMENT typed descriptions (chart/table/diagram/photograph/text-block/other), SELF-AUDIT (cross-check OCR values); concrete examples used throughout — no angle-bracket placeholders; domain-neutral; CAPTION / OCR_TEXT / DESCRIPTION format preserved
+- **`VisionModel` protocol** — documented system prompt contract: custom prompts must use concrete examples for `ELEMENT N:` lines to avoid template-echo inflating the element count
+- **Directory & batch support** — `Pipeline.process_batch(*inputs, max_workers=4)`; `BatchProcessor` with `BatchConfig`, `BatchResult`, `DocumentFailure`; `InputResolver` / `FileSource` / `DirectorySource` / `discover()` for lazy recursive discovery; `SUPPORTED_EXTENSIONS` frozenset; CLI accepts directories and mixed inputs; `--workers N` flag
+- **`BatchConfig.submission_window`** — cap on live + queued futures (defaults to `max_workers`); set higher to enable deliberate prefetching
+- **`ProgressCallback` / `PipelineLike`** — typed protocols in `multixtract.batch`; `BatchProcessor` now accepts any object matching `PipelineLike` rather than a concrete `Pipeline`
+- **`get_supported_extensions() -> FrozenSet[str]`** — dynamic alternative to `SUPPORTED_EXTENSIONS`; reads the live registry so custom extractors are included; `SUPPORTED_EXTENSIONS` is preserved as a lazy module-level alias
+- **CLI flags** — `--api-key`, `--azure-endpoint`, `--azure-api-version`, `--vision-model` (default `gpt-4o`), `--embed-model` (default `text-embedding-3-large`); `_build_ai_providers` wires these into the vision/embedder instances
+- **`AzureAISearchFormatter`** (`multixtract.formatters`) — `from_result()`, `from_chunks_file()`, `index_schema(index_name, vector_dim)` (hybrid keyword + vector; deferred import of `azure-search-documents`)
+- **`ExtractionResult.degradations: list[dict]`** — records partial failures (`stage`, `id`, `error`) without aborting the run; `VisionModel.analyze` now raises on failure instead of returning empty
+- **`BatchConfig.on_progress: ProgressCallback`** — called after every document (succeeded, skipped, or failed); callback exceptions are swallowed so a crashing callback never aborts a batch
+- **`PipelineConfig.from_env(prefix="MULTIXTRACT_")`** — reads env vars, coerces integers, falls back to dataclass defaults
+- **Token counting** — `count_tokens(text) -> int` (tiktoken `cl100k_base` when installed, heuristic fallback); `estimate_tokens` retained for the split hot path; `[tiktoken]` extra; both exported from top-level `multixtract`
+- **`chunk_document()` `doc_id` parameter** — explicit document identifier stamped onto every chunk; defaults to `base_name`; `build_index_document` reads it directly, falls back to parsing `chunk_id` for older chunks
+- **Retry support** — `max_retries=2` on all OpenAI/Azure providers; forwarded to the SDK client (header-aware backoff, correct 4xx/5xx discrimination)
+- **Image deduplication** — `_deduplicate_image_content` applied at creation time inside `build_image_content`; `build_index_document` retains a defensive pass for external files
 
 ### Changed
 
-**Token defaults raised**
+- **Token defaults raised** (prompt now produces longer responses; prior defaults caused silent truncation on dense pages):
 
-| Provider | Parameter | Before | After |
-|---|---|---|---|
-| `OpenAIVisionModel` / `AzureOpenAIVisionModel` | `max_tokens` | 800 → 1500 | 2500 |
-| `Qwen2VLVisionModel` | `max_new_tokens` | 512 → 1024 | 2048 |
-| `SmolVLMVisionModel` | `max_new_tokens` | 512 → 1024 | 2048 |
-| `Llama32VisionModel` | `max_new_tokens` | 512 → 1024 | 2048 |
+  | Provider | Parameter | Old | New |
+  |---|---|---|---|
+  | `OpenAIVisionModel` / `AzureOpenAIVisionModel` | `max_tokens` | 1500 | 2500 |
+  | `Qwen2VLVisionModel` / `SmolVLMVisionModel` / `Llama32VisionModel` | `max_new_tokens` | 1024 | 2048 |
 
-Defaults only — users who pass explicit values are unaffected. The 3-step prompt (INVENTORY + per-element typed descriptions + SELF-AUDIT) produces substantially longer responses than the previous prompt, particularly when pages contain tables that are transcribed as full Markdown. The prior 1500/1024 defaults were insufficient for dense pages and caused silent truncation mid-DESCRIPTION.
-
-- **`parse_vision_response` description join**: description buffer lines now joined with `\n` (was `" "`); caption and OCR text continue to join with spaces — preserves Markdown table structure and `ELEMENT N:` block boundaries in the stored description
-- **`_run_vision` degradation tracking**: partial crop failures (some strips succeed, some fail) are now recorded in `ExtractionResult.degradations` with `stage="vision_crop"` and an `"N/M crops failed"` message, consistent with the existing degradation schema
-- **OpenAI SDK version constraint**: `openai>=1.57.0,<4.0` (was `<3.0`) — aligns with current OpenAI model releases
-- **`VisionModel.analyze` protocol**: raises on failure instead of returning an empty `VisionResult`; hand-rolled `try/except` removed from `OpenAIVisionModel.analyze`
-- **Retry handling**: removed hand-rolled `_retry` / `_is_permanent` from OpenAI providers; SDK retry is strictly more correct (correct 4xx/5xx discrimination, header-aware sleep, no double-retry compounding)
-- **`ExtractionResult`**: new `degradations` field (default `[]`) — backward compatible; existing code constructing `ExtractionResult` positionally is unaffected
+- **`parse_vision_response`** — description lines joined with `\n` (was `" "`) to preserve Markdown table structure and `ELEMENT N:` block boundaries
+- **`_run_vision`** — partial crop failures recorded in `degradations` with `stage="vision_crop"`
+- **`_INVENTORY_ELEMENT_RE`** — simplified to `r"ELEMENT\s+(\d+)\s*:"` (negative lookahead removed; prompt no longer uses placeholders)
+- **`ImageFilterPipeline`** — dimension check runs before PIL decode when no reference images are loaded; with reference images, logo check still precedes dimension so small logos are attributed to `ref_logo` not `dimension`
+- **`InputResolver.iter_paths`** — deduplicates by resolved absolute path; overlapping inputs no longer process the same document twice
+- **CLI `--provider`** — `"auto"` is now an explicit documented choice; unrecognised `MULTIXTRACT_PROVIDER` values log a warning and fall back to `auto`
+- **`_crop_and_reanalyze`** — image-open errors caught separately from the strip loop; `crop.close()` and `img.close()` moved to `finally` blocks; dense-page pass now frees bytes for non-candidate images immediately after candidate identification, then releases candidate bytes per-image after re-cropping
+- **OpenAI SDK constraint** — `openai>=1.57.0,<4.0` (was `<3.0`)
+- **Hand-rolled retry removed** — `_retry` / `_is_permanent` removed from OpenAI providers; SDK retry is authoritative
+- **Python minimum** — `>=3.10`; CI matrix tests 3.10, 3.11, 3.12
 
 ### Fixed
 
-- **`count_inventory_elements` double-counting** — the 3-step prompt produces `ELEMENT N:` labels in both the INVENTORY list and the per-element detail sections; a page with N real elements therefore contains 2N matching lines. The function previously counted raw occurrences, returning 2N and causing the dense-page crop pass to split the image into twice as many strips as needed. Fixed by deriving the element count from the highest sequential index seen (`max(N)`) rather than the occurrence count — correct regardless of how many times each label appears across INVENTORY and detail sections.
-- **Dense-page merge labels** — `_crop_and_reanalyze` previously labeled each crop's merged description with `ELEMENT N: {description}`, colliding with the `ELEMENT N:` markers already present inside each crop's own INVENTORY and detail content. Changed to neutral `--- Strip N / M ---` section headers, which are orthogonal to the prompt's internal structure and do not interfere with any future `count_inventory_elements` call on the merged result.
-- `count_inventory_elements` ignores template placeholder lines (`ELEMENT 1: <type: ...>`) that a prompt-parroting model may echo verbatim — prevents false triggers of the dense-page re-analysis pass
-- Dense-page crop pass: `_MIN_CROP_STRIP_HEIGHT = 50 px` guard — images too short to split into meaningful strips are skipped rather than sending degenerate 1-pixel strips to the vision model
-- **Hyperlink extraction — `display` text lost** — `sheet_links` entries always set `"display"` to the URL rather than reading `link.display` from the openpyxl `Hyperlink` object. Root cause: the original map-building loop stored only `coord → url` and never captured the display field, forcing the `sheet_links` comprehension to repeat the URL. Fixed by introducing `_extract_hyperlinks(ws, hidden_cols)` which reads `link.display` directly and falls back to the URL only when the field is absent.
-- **`ws._hyperlinks` / `ws.hyperlinks` attribute fallback missing** — `ws.hyperlinks` was accessed unconditionally; on some openpyxl 3.x builds the sheet-level hyperlink collection is exposed only at the private `ws._hyperlinks` attribute, causing zero hyperlinks to be found when the public attribute is absent. Fixed in `_extract_hyperlinks` with `getattr(ws, "_hyperlinks", None) or getattr(ws, "hyperlinks", None)`, matching openpyxl's own internal access pattern.
-- **Cell-level hyperlink fallback absent** — a subset of Excel files register hyperlinks only on the cell object (`cell.hyperlink`) without an entry in the sheet-level collection. These were silently dropped. Fixed: `_extract_hyperlinks` iterates `ws.iter_rows` as a second pass and collects any `cell.hyperlink` entry whose coordinate was not already seen, with an `Exception` guard so a disrupted row iterator on unusual worksheets does not abort the extraction.
-- Excel hyperlink extraction: full URLs now stored by combining `Hyperlink.target` + `.location`; hyperlink map built before the row loop; hidden-column URLs excluded; external URLs inlined as `display (url)`; `chunk_document` skips the redundant `Links:` block for xlsx pages
-- `examples/azure_ai_search/ingest.py`: field names corrected (`id`/`content_vector` — were `chunk_id`/`embedding`); spurious `file_path=`/`file_name=` kwargs removed from `Pipeline.process()` call
+- **`count_inventory_elements` double-count** — 3-step prompt produces `ELEMENT N:` in both INVENTORY and detail sections (2N occurrences for N elements); fixed by using `max(N)` across all matches instead of raw count
+- **Dense-page merge labels** — strip descriptions were labeled `ELEMENT N:`, colliding with existing markers; changed to `--- Strip N / M ---` headers
+- **Dense-page strip guard** — `_MIN_CROP_STRIP_HEIGHT = 50 px`; images too short to split are skipped
+- **Hyperlink `display` text lost** — `_extract_hyperlinks(ws, hidden_cols)` now reads `link.display` directly (falls back to URL); probes `ws._hyperlinks` then `ws.hyperlinks` for openpyxl 3.x compatibility; second pass over `ws.iter_rows` picks up `cell.hyperlink` entries absent from the sheet collection; hidden-column links excluded; external URLs inlined as `display (url)`
+- **`ingest.py` field names** — corrected to `id` / `content_vector` (were `chunk_id` / `embedding`); spurious kwargs removed from `Pipeline.process()`
 
 ### Tests
 
-- Added `test_count_inventory_elements_full_prompt_format_not_doubled` — pins that a 3-element full-format DESCRIPTION (INVENTORY + detail sections) returns `3`, not `6`; directly covers the double-count regression
-- Added `test_count_inventory_elements_full_format_single_element` and `test_count_inventory_elements_full_format_five_elements` — boundary and scale coverage for the same contract
-- Updated `test_dense_page_reanalysis_triggered` to use the full prompt-format description (INVENTORY + detail sections) rather than an inventory-only stub; asserts that exactly 3 crop calls are made (not 6) and that merged output uses `Strip N` section headers
-- Updated `test_dense_page_image_bytes_freed_after_vision` to use full-format description for the same reason
-- Fixed three pre-existing test failures: xlsx extractor mock updated for `values_only=False`; CLI provider tests replaced monkeypatching with real instantiation; batch backpressure test corrected window size and `path.stem` crash
-- Added 8 unit tests for `_extract_hyperlinks` covering: `link.display` text read correctly; URL fallback when display is absent; `ws.hyperlinks` public-attribute fallback; `cell.hyperlink` cell-level fallback; no duplicate when coordinate appears in both sources; internal links excluded; hidden-column links excluded; empty-sheet case
+- `count_inventory_elements`: added tests for full 3-step format (pins no double-count), boundary (1 element), and scale (5 elements)
+- Dense-page: updated to full-format descriptions; asserts 3 crops (not 6) and `Strip N` headers
+- 8 unit tests for `_extract_hyperlinks`: display text, URL fallback, `ws.hyperlinks` fallback, cell-level fallback, no duplicates, internal/hidden exclusion, empty sheet
+- Fixed 3 pre-existing failures: xlsx mock updated for `values_only=False`; CLI provider tests use real instantiation; batch backpressure test corrected
+- Updated chunking tests for `doc_id` field on all chunk types; vision and pipeline tests updated for concrete-example prompt format
 
 ## [0.1.2] — 2026-08-15
 

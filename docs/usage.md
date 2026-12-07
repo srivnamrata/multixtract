@@ -25,7 +25,8 @@ from multixtract import extract_document, chunk_document
 
 document, _ = extract_document("report.pdf")
 chunks = chunk_document(document, base_name="report")
-# chunks[i] = {chunk_id, chunk_type, pg_num, content, token_cnt, embedding, ...}
+# chunks[i] = {chunk_id, doc_id, chunk_type, pg_num, content, token_cnt, embedding, ...}
+# Pass doc_id="my-doc" to override the default (base_name) on every chunk
 ```
 
 ### Tune chunk size
@@ -188,6 +189,7 @@ config = PipelineConfig(
     min_image_size_minor=100,        # minor-dimension pixel threshold (default 75)
     reference_img_dir="./logos",     # folder of known logo PNGs to filter out
     vision_workers=8,                # parallel vision API calls (default 6)
+    dense_page_threshold=3,          # re-analyze images with >= N elements as crops; 0 disables
     chunk_target_tokens=300,         # target tokens per text chunk (default 500)
     chunk_overlap_tokens=30,         # overlap between chunks (default 50)
     embed_text_limit=6000,           # max chars sent to embedder per chunk (default 8000)
@@ -345,8 +347,30 @@ document, images = extract_document("report.doc")   # auto-converts via LibreOff
 ## CLI
 
 ```bash
-multixtract report.pdf                             # extraction only, JSON to ./output_folder
-multixtract report.pdf -o ./my_output
-multixtract report.pdf --openai-key $OPENAI_API_KEY  # + vision & embeddings
-multixtract report.pdf --verbose
+multixtract report.pdf                                    # extraction only
+multixtract report.pdf -o ./my_output                     # custom output folder
+multixtract report.pdf --verbose                          # verbose logging
+multixtract report.pdf ./docs ./more --workers 8          # batch: files + dirs, 8 concurrent
+
+# OpenAI vision + embeddings
+multixtract report.pdf --api-key $OPENAI_API_KEY
+
+# Azure OpenAI vision + embeddings
+multixtract report.pdf \
+    --provider azure-openai \
+    --azure-endpoint $AZURE_OPENAI_ENDPOINT \
+    --api-key $AZURE_OPENAI_API_KEY \
+    --vision-model gpt-4o \
+    --embed-model text-embedding-3-large
 ```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--provider` | `auto` | `auto` / `openai` / `azure-openai` / `none`; `auto` picks OpenAI when `OPENAI_API_KEY` is set, Azure when `AZURE_OPENAI_ENDPOINT` is set |
+| `--api-key` | `$OPENAI_API_KEY` | Provider API key (`--openai-key` is an accepted alias) |
+| `--azure-endpoint` | `$AZURE_OPENAI_ENDPOINT` | Azure OpenAI endpoint (required for `azure-openai`) |
+| `--azure-api-version` | `2024-10-21` | Azure OpenAI API version |
+| `--vision-model` | `gpt-4o` | Vision deployment / model name |
+| `--embed-model` | `text-embedding-3-large` | Embedding deployment / model name |
+| `--workers N` | `4` | Max concurrent documents when processing directories |
+| `-o / --output` | `./output_folder` | Output root folder |

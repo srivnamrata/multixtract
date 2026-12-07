@@ -14,6 +14,7 @@ vision = AzureOpenAIVisionModel(
     api_key="...",           # or omit and use DefaultAzureCredential
     deployment="gpt-4o",
     api_version="2024-12-01-preview",
+    max_retries=2,           # SDK-level retries on rate-limit / 5xx (default 2)
 )
 ```
 
@@ -28,6 +29,7 @@ embedder = AzureOpenAIEmbedder(
     deployment="text-embedding-3-large",
     api_version="2024-12-01-preview",
     dim=1024,
+    max_retries=2,           # SDK-level retries on rate-limit / 5xx (default 2)
 )
 ```
 
