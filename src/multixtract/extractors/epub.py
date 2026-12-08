@@ -121,7 +121,7 @@ class EpubExtractor:
                     raw_ext = os.path.splitext(item.get_name())[1].lower()
                     if raw_ext not in _IMAGE_EXTS:
                         continue
-                    image_bytes = item.get_content()
+                    image_bytes: bytes = item.get_content()
                     if not image_bytes:
                         continue
                     try:
