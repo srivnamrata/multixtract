@@ -23,6 +23,9 @@ htmlcov/
 *.key
 secrets.toml
 
+# Planning / internal docs
+agensi-skill-plan.md
+
 # Local extraction output
 output_folder/
 extracted_images/
