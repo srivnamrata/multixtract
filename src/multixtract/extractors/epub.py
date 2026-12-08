@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 import logging
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 log = logging.getLogger("multixtract")
 
@@ -121,7 +121,7 @@ class EpubExtractor:
                     raw_ext = os.path.splitext(item.get_name())[1].lower()
                     if raw_ext not in _IMAGE_EXTS:
                         continue
-                    image_bytes: bytes = item.get_content()
+                    image_bytes = cast(bytes, item.get_content())
                     if not image_bytes:
                         continue
                     try:
