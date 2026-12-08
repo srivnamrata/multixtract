@@ -25,7 +25,7 @@ keywords = [
     "azure-ai-search", "vector-search",
 ]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     # Audiences
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
@@ -83,7 +83,8 @@ smolvlm = ["transformers>=4.49,<6.0", "torch>=2.1,<3.0"]
 # ── Vendor providers ───────────────────────────────────────────────────
 tiktoken = ["tiktoken>=0.7"]
 openai = ["openai>=1.57.0,<4.0"]
-azure = ["openai>=1.57.0,<4.0", "azure-identity>=1.15,<2.0", "azure-storage-blob>=12.19,<13.0"]
+azure = ["openai>=1.57.0,<4.0", "azure-identity>=1.15,<2.0", "azure-storage-blob>=12.19,<13.0",
+         "azure-search-documents>=11.4,<12.0"]
 # ── Tooling ────────────────────────────────────────────────────────────
 dev = ["pytest>=7.4", "pytest-cov>=5.0", "ruff>=0.4", "build>=1.2", "twine>=5.0",
        "mkdocs-material>=9.5", "mkdocs-include-markdown-plugin>=6.0",
@@ -93,6 +94,7 @@ all = ["multixtract[pdf,docx,pptx,xlsx,html,rtf,epub,imaging,openai,azure,llama,
 
 [project.urls]
 Homepage = "https://github.com/srivnamrata/multixtract"
+Source = "https://github.com/srivnamrata/multixtract"
 Documentation = "https://srivnamrata.github.io/multixtract/"
 Issues = "https://github.com/srivnamrata/multixtract/issues"
 Changelog = "https://github.com/srivnamrata/multixtract/blob/main/CHANGELOG.md"
@@ -110,7 +112,10 @@ artifacts = ["src/multixtract/py.typed"]
 [tool.hatch.build.targets.sdist]
 # Be explicit so sdist builds are deterministic and don't depend on VCS (.gitignore)
 # file selection at build time.
-include = ["src/multixtract", "README.md", "LICENSE", "CHANGELOG.md"]
+include = [
+    "src/multixtract", "README.md", "LICENSE", "CHANGELOG.md",
+    "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md",
+]
 
 [tool.ruff]
 line-length = 100

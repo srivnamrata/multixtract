@@ -25,8 +25,9 @@ from multixtract import extract_document, chunk_document
 
 document, _ = extract_document("report.pdf")
 chunks = chunk_document(document, base_name="report")
-# chunks[i] = {chunk_id, doc_id, chunk_type, pg_num, content, token_cnt, embedding, ...}
+# chunks[i] = {chunk_id, doc_id, file_path, file_name, chunk_type, pg_num, content, token_cnt, embedding, ...}
 # Pass doc_id="my-doc" to override the default (base_name) on every chunk
+# Pass file_path=os.path.abspath(doc_path), file_name=os.path.basename(doc_path) for provenance
 ```
 
 ### Tune chunk size

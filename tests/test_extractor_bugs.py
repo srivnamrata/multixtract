@@ -10,23 +10,11 @@ import sys
 import tempfile
 import types
 import xml.etree.ElementTree as ET
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 # ---------------------------------------------------------------------------
-# 1. Ensure the LOCAL source tree is used, not any installed version.
-# ---------------------------------------------------------------------------
-_SRC = str(Path(__file__).resolve().parent.parent / "src")
-if _SRC not in sys.path:
-    sys.path.insert(0, _SRC)
-
-# Purge any cached multixtract import so the path change takes effect.
-for _k in [k for k in sys.modules if k == "multixtract" or k.startswith("multixtract.")]:
-    del sys.modules[_k]
-
-# ---------------------------------------------------------------------------
-# 2. Pre-mock heavy dependencies that are imported at module level.
-#    imagehash → numpy fails on Python 3.14; PIL is not needed for these tests.
+# Pre-mock heavy dependencies that are imported at module level.
+# imagehash → numpy fails on Python 3.14; PIL is not needed for these tests.
 # ---------------------------------------------------------------------------
 _imagehash_mock = MagicMock()
 _imagehash_mock.phash.return_value = MagicMock()
@@ -36,9 +24,6 @@ _pil_mock = MagicMock()
 sys.modules.setdefault("PIL", _pil_mock)
 sys.modules.setdefault("PIL.Image", _pil_mock.Image)
 
-# ---------------------------------------------------------------------------
-# 3. Now it is safe to import from the local multixtract source.
-# ---------------------------------------------------------------------------
 from multixtract.extractors.docx import _build_pages_from_body  # noqa: E402
 from multixtract.extractors.pdf import PdfExtractor  # noqa: E402
 

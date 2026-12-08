@@ -87,6 +87,7 @@ Starter examples:
 * `python examples/starter_extract.py report.pdf` — extract one document and save raw JSON
 * `python examples/starter_pipeline.py report.pdf` — run the full local pipeline and write chunk files
 * `python examples/starter_batch.py ./docs report.pdf` — process a mix of files and directories with bounded concurrency
+* `python examples/local_vision/ingest.py report.pdf` — vision + chunking with SmolVLM, fully offline
 * `python examples/quickstart.py report.pdf` — broader walkthrough with multiple patterns
 
 → [Full installation guide](https://srivnamrata.github.io/multixtract/usage/#install) · [Recipes](docs/recipes/) · [Provider setup](docs/providers/)
@@ -217,7 +218,8 @@ li_docs = [LIDocument(text=c["content"], metadata={"chunk_id": c["chunk_id"]}) f
 | [Azure AI Search](examples/azure_ai_search/) | Ingest → hybrid keyword + vector search → GPT-4o answer |
 | [LlamaIndex](examples/llamaindex/) | Ingest → LlamaIndex VectorStoreIndex → query engine |
 | [pgvector](examples/pgvector/) | Ingest → PostgreSQL + pgvector → cosine similarity search |
-| [Semantic Kernel](examples/semantic_kernel/) | Ingest → SK memory store → prompt function RAG |
+| [Semantic Kernel](examples/semantic_kernel/) | Ingest → SK in-memory store → prompt function RAG |
+| [Local vision](examples/local_vision/) | SmolVLM / Qwen2.5-VL / Llama 3.2 — no API key, no cloud |
 | [Offline OCR](examples/offline_ocr/) | Tesseract OCR on images — no API key, no cloud, no GPU |
 
 Each example is a self-contained `ingest.py` with a `--query` flag so you can extract, store, and query in one command.

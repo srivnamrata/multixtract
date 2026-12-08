@@ -748,7 +748,8 @@ def test_dense_page_image_bytes_freed_after_vision():
 
 
 def test_dense_page_below_threshold_not_recropped():
-    """Descriptions with fewer ELEMENT N: entries than the threshold must not trigger re-analysis."""
+    """Descriptions with fewer ELEMENT N: entries than the threshold must not
+    trigger re-analysis."""
     below_threshold_description = (
         "ELEMENT 1: bar chart — quarterly revenue\n"
         "ELEMENT 2: table — regional breakdown\n"

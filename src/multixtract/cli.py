@@ -24,7 +24,6 @@ import logging
 import os
 import sys
 
-
 _PROVIDER_CHOICES = ("auto", "openai", "azure-openai", "none")
 
 
@@ -68,12 +67,18 @@ def main() -> None:
         "--openai-key",
         dest="api_key",
         default="",
-        help="Provider API key. For OpenAI, falls back to OPENAI_API_KEY. For Azure OpenAI, falls back to AZURE_OPENAI_API_KEY.",
+        help=(
+            "Provider API key. For OpenAI, falls back to OPENAI_API_KEY. "
+            "For Azure OpenAI, falls back to AZURE_OPENAI_API_KEY."
+        ),
     )
     parser.add_argument(
         "--azure-endpoint",
         default=os.getenv("AZURE_OPENAI_ENDPOINT", ""),
-        help="Azure OpenAI endpoint. Required when --provider=azure-openai unless AZURE_OPENAI_ENDPOINT is set.",
+        help=(
+            "Azure OpenAI endpoint. Required when --provider=azure-openai "
+            "unless AZURE_OPENAI_ENDPOINT is set."
+        ),
     )
     parser.add_argument(
         "--azure-api-version",

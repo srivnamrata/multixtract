@@ -140,7 +140,7 @@ class TestDirectorySource:
 # InputResolver
 # ---------------------------------------------------------------------------
 
-class TestSupportedExtensions:
+class TestGetSupportedExtensions:
     def test_reflects_registered_extractors(self) -> None:
         class CustomExtractor:
             extensions = (".custom-doc",)
@@ -266,7 +266,7 @@ class TestDiscover:
 # SUPPORTED_EXTENSIONS sanity checks
 # ---------------------------------------------------------------------------
 
-class TestSupportedExtensions:
+class TestSupportedExtensionsAlias:
     def test_all_lowercase(self) -> None:
         for ext in SUPPORTED_EXTENSIONS:
             assert ext == ext.lower(), f"Extension not lowercase: {ext!r}"

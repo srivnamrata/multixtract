@@ -7,7 +7,7 @@ index for hybrid (keyword + vector) retrieval.
 ## Install
 
 ```bash
-pip install "multixtract[pdf,azure]" azure-search-documents
+pip install "multixtract[pdf,azure]"
 ```
 
 ## Environment variables

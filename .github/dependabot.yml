@@ -17,7 +17,7 @@ updates:
           - "torch"
           - "transformers"
           - "accelerate"
-          - "einops"
+          - "tiktoken"
       document-parsers:
         patterns:
           - "PyMuPDF"
@@ -25,6 +25,24 @@ updates:
           - "python-docx"
           - "python-pptx"
           - "openpyxl"
+          - "ebooklib"
+          - "beautifulsoup4"
+          - "striprtf"
+          - "imagecodecs"
+      core-deps:
+        patterns:
+          - "Pillow"
+          - "ImageHash"
+      dev-tooling:
+        patterns:
+          - "pytest"
+          - "pytest-*"
+          - "ruff"
+          - "mypy"
+          - "types-*"
+          - "build"
+          - "twine"
+          - "mkdocs*"
     # Keep PRs manageable; security updates open immediately
     open-pull-requests-limit: 10
     labels:

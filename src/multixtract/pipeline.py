@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 from .chunking import build_index_document, chunk_document
 from .extraction import extract_document
 from .filters import ImageFilterPipeline
-from .interfaces import BlobStore, Embedder, PipelineConfig, VisionModel
+from .interfaces import BlobStore, Embedder, PipelineConfig, VisionModel, VisionResult
 from .vision import count_inventory_elements
 
 log = logging.getLogger("multixtract")
@@ -65,8 +65,8 @@ def _crop_and_reanalyze(
       * ``failed_count`` is the number of strip calls that raised an exception.
     """
     import io as _io
+
     from PIL import Image
-    from .interfaces import VisionResult
 
     try:
         img = Image.open(_io.BytesIO(image_bytes)).convert("RGB")

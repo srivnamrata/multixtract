@@ -39,6 +39,15 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("multixtract.batch")
 
+__all__ = [
+    "BatchConfig",
+    "BatchProcessor",
+    "BatchResult",
+    "DocumentFailure",
+    "PipelineLike",
+    "ProgressCallback",
+]
+
 
 # ---------------------------------------------------------------------------
 # Config & result types

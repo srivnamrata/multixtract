@@ -6,7 +6,14 @@ registry, and the provider interfaces. Concrete providers live in
 :mod:`multixtract.providers`; format extractors in :mod:`multixtract.extractors`.
 """
 from ._version import __version__
-from .batch import BatchConfig, BatchProcessor, BatchResult, DocumentFailure
+from .batch import (
+    BatchConfig,
+    BatchProcessor,
+    BatchResult,
+    DocumentFailure,
+    PipelineLike,
+    ProgressCallback,
+)
 from .chunking import (
     build_index_document,
     chunk_document,
@@ -22,6 +29,7 @@ from .discovery import (
     FileSource,
     InputResolver,
     discover,
+    get_supported_extensions,
 )
 from .extraction import extract_document
 from .extractors import (
@@ -54,11 +62,14 @@ __all__ = [
     "BatchConfig",
     "BatchResult",
     "DocumentFailure",
+    "ProgressCallback",
+    "PipelineLike",
     # Input discovery
     "InputResolver",
     "FileSource",
     "DirectorySource",
     "discover",
+    "get_supported_extensions",
     "SUPPORTED_EXTENSIONS",
     # Formatters
     "AzureAISearchFormatter",

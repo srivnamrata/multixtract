@@ -58,6 +58,8 @@ Every chunk inside `_chunks.json` has this shape.  `metadata` is **nested** and 
 {
     "chunk_id":   str,          # deterministic — e.g. "report__p1_text_0"
     "doc_id":     str,          # document identifier (base_name by default)
+    "file_path":  str,          # source file path ("" if not provided to chunk_document)
+    "file_name":  str,          # source file name ("" if not provided to chunk_document)
     "chunk_type": str,          # "text" | "table" | "image"
     "pg_num":     int,
     "chunk_idx":  int,

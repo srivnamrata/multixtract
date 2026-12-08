@@ -77,11 +77,12 @@ def test_chunk_document_types_and_ids():
     img_chunk = next(c for c in chunks if c["chunk_type"] == "image")
     assert img_chunk["embedding"] == [0.1, 0.2]
 
-    # Store-metadata fields belong in _header, not on individual chunks.
-    header_only = {"file_name", "file_path", "file_type", "total_pgs", "last_updated"}
+    # Computed _header fields (derived from path / pipeline) must not appear on chunks.
+    # file_path and file_name ARE chunk-level fields (passed via chunk_document params).
+    header_only = {"file_type", "total_pgs", "last_updated"}
     for chunk in chunks:
         assert not header_only & chunk.keys(), (
-            f"Chunk must not carry _header fields: {header_only & chunk.keys()}"
+            f"Chunk must not carry _header-only fields: {header_only & chunk.keys()}"
         )
     # doc_id IS a chunk-level field — it identifies which document a chunk came from.
     assert all(c.get("doc_id") == "doc" for c in chunks)

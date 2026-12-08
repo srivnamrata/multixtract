@@ -221,24 +221,81 @@ class TestOutputParity:
 # index_schema
 # ---------------------------------------------------------------------------
 
+def _make_azure_mocks():
+    """Return a sys.modules patch dict with minimal Azure Search SDK mocks."""
+    import types
+
+    # Minimal stand-ins that mimic the real classes well enough for schema tests.
+    class _Field:
+        def __init__(self, name, type, **kw):
+            self.name = name
+            self.type = type
+            for k, v in kw.items():
+                setattr(self, k, v)
+
+    SimpleField = _Field
+    SearchableField = _Field
+
+    class _VectorField(_Field):
+        pass
+
+    def SearchField(name, type, vector_search_dimensions=None, **kw):
+        f = _VectorField(name=name, type=type, **kw)
+        f.vector_search_dimensions = vector_search_dimensions
+        return f
+
+    class SearchFieldDataType:
+        String = "Edm.String"
+        Int32 = "Edm.Int32"
+        Single = "Edm.Single"
+
+        @staticmethod
+        def Collection(t):
+            return f"Collection({t})"
+
+    class SearchIndex:
+        def __init__(self, name, fields, vector_search=None):
+            self.name = name
+            self.fields = fields
+            self.vector_search = vector_search
+
+    class HnswAlgorithmConfiguration:
+        def __init__(self, name):
+            self.name = name
+
+    class VectorSearch:
+        def __init__(self, algorithms=None, profiles=None):
+            self.algorithms = algorithms
+            self.profiles = profiles
+
+    class VectorSearchProfile:
+        def __init__(self, name, algorithm_configuration_name):
+            self.name = name
+
+    mod = types.ModuleType("azure.search.documents.indexes.models")
+    mod.SimpleField = SimpleField
+    mod.SearchableField = SearchableField
+    mod.SearchField = SearchField
+    mod.SearchFieldDataType = SearchFieldDataType
+    mod.SearchIndex = SearchIndex
+    mod.HnswAlgorithmConfiguration = HnswAlgorithmConfiguration
+    mod.VectorSearch = VectorSearch
+    mod.VectorSearchProfile = VectorSearchProfile
+    return mod
+
+
+_AZURE_SEARCH_MODELS = "azure.search.documents.indexes.models"
+
+
 class TestIndexSchema:
     def test_returns_search_index_with_correct_name(self):
-        try:
-            from azure.search.documents.indexes.models import SearchIndex
-        except ImportError:
-            pytest.skip("azure-search-documents not installed")
-
-        schema = AzureAISearchFormatter.index_schema("my-index", vector_dim=1024)
-        assert isinstance(schema, SearchIndex)
+        with patch.dict("sys.modules", {_AZURE_SEARCH_MODELS: _make_azure_mocks()}):
+            schema = AzureAISearchFormatter.index_schema("my-index", vector_dim=1024)
         assert schema.name == "my-index"
 
     def test_index_schema_has_required_fields(self):
-        try:
-            from azure.search.documents.indexes.models import SearchIndex  # noqa: F401
-        except ImportError:
-            pytest.skip("azure-search-documents not installed")
-
-        schema = AzureAISearchFormatter.index_schema("my-index", vector_dim=768)
+        with patch.dict("sys.modules", {_AZURE_SEARCH_MODELS: _make_azure_mocks()}):
+            schema = AzureAISearchFormatter.index_schema("my-index", vector_dim=768)
         field_names = {f.name for f in schema.fields}
         required = {
             "id", "doc_id", "file_name", "file_path", "file_type",
@@ -248,16 +305,12 @@ class TestIndexSchema:
         assert required <= field_names
 
     def test_index_schema_raises_without_azure_sdk(self):
-        with patch.dict("sys.modules", {"azure.search.documents.indexes.models": None}):
+        with patch.dict("sys.modules", {_AZURE_SEARCH_MODELS: None}):
             with pytest.raises((ImportError, TypeError)):
                 AzureAISearchFormatter.index_schema("my-index")
 
     def test_vector_dim_forwarded(self):
-        try:
-            from azure.search.documents.indexes.models import SearchIndex  # noqa: F401
-        except ImportError:
-            pytest.skip("azure-search-documents not installed")
-
-        schema = AzureAISearchFormatter.index_schema("my-index", vector_dim=3072)
+        with patch.dict("sys.modules", {_AZURE_SEARCH_MODELS: _make_azure_mocks()}):
+            schema = AzureAISearchFormatter.index_schema("my-index", vector_dim=3072)
         vector_field = next(f for f in schema.fields if f.name == "content_vector")
         assert vector_field.vector_search_dimensions == 3072

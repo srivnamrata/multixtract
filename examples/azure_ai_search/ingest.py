@@ -5,7 +5,7 @@ Extracts a document with multixtract, embeds chunks with Azure OpenAI, and
 uploads them to an Azure AI Search index for hybrid (keyword + vector) retrieval.
 
 Install:
-    pip install "multixtract[pdf,azure]" azure-search-documents
+    pip install "multixtract[pdf,azure]"
 
 Environment variables:
     AZURE_OPENAI_ENDPOINT      — https://<resource>.openai.azure.com

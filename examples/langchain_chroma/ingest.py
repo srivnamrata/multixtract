@@ -72,8 +72,10 @@ def ingest(doc_path: str, chroma_dir: str = "./chroma_db") -> int:
 
 
 def query(question: str, base_name: str, chroma_dir: str = "./chroma_db") -> None:
-    from langchain.chains import RetrievalQA
     from langchain_chroma import Chroma
+    from langchain_core.output_parsers import StrOutputParser
+    from langchain_core.prompts import ChatPromptTemplate
+    from langchain_core.runnables import RunnablePassthrough
     from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
     api_key = os.environ["OPENAI_API_KEY"]
@@ -84,12 +86,22 @@ def query(question: str, base_name: str, chroma_dir: str = "./chroma_db") -> Non
         collection_name=base_name,
     )
     retriever = vectorstore.as_retriever(search_kwargs={"k": 5})
-    qa = RetrievalQA.from_chain_type(
-        llm=ChatOpenAI(api_key=api_key, model="gpt-4o", temperature=0),
-        retriever=retriever,
+
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", "Answer based on the context below. If the answer is not in the "
+                   "context, say \"I don't know.\"\n\nContext:\n{context}"),
+        ("human", "{question}"),
+    ])
+    llm = ChatOpenAI(api_key=api_key, model="gpt-4o", temperature=0)
+
+    chain = (
+        {"context": retriever, "question": RunnablePassthrough()}
+        | prompt
+        | llm
+        | StrOutputParser()
     )
     print(f"\nQ: {question}")
-    print(f"A: {qa.invoke(question)['result']}")
+    print(f"A: {chain.invoke(question)}")
 
 
 if __name__ == "__main__":

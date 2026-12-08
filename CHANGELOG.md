@@ -48,11 +48,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
-- **`count_inventory_elements` double-count** — 3-step prompt produces `ELEMENT N:` in both INVENTORY and detail sections (2N occurrences for N elements); fixed by using `max(N)` across all matches instead of raw count
-- **Dense-page merge labels** — strip descriptions were labeled `ELEMENT N:`, colliding with existing markers; changed to `--- Strip N / M ---` headers
-- **Dense-page strip guard** — `_MIN_CROP_STRIP_HEIGHT = 50 px`; images too short to split are skipped
 - **Hyperlink `display` text lost** — `_extract_hyperlinks(ws, hidden_cols)` now reads `link.display` directly (falls back to URL); probes `ws._hyperlinks` then `ws.hyperlinks` for openpyxl 3.x compatibility; second pass over `ws.iter_rows` picks up `cell.hyperlink` entries absent from the sheet collection; hidden-column links excluded; external URLs inlined as `display (url)`
 - **`ingest.py` field names** — corrected to `id` / `content_vector` (were `chunk_id` / `embedding`); spurious kwargs removed from `Pipeline.process()`
+
+### Examples
+
+- **`examples/llamaindex/`** — LlamaIndex `VectorStoreIndex` integration: extract → chunk → index → query engine
+- **`examples/pgvector/`** — PostgreSQL + pgvector integration: extract → embed → cosine similarity search
+- **`examples/semantic_kernel/`** — Semantic Kernel in-memory store + prompt function RAG
+- **`examples/local_vision/`** — fully offline vision pipeline: SmolVLM (CPU), Qwen2.5-VL (GPU), or Llama 3.2 Vision; `--model` / `--load-in-4bit` flags
 
 ### Tests
 

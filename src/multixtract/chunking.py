@@ -362,6 +362,8 @@ def chunk_document(
     target_tokens: int = CHUNK_TARGET_TOKENS,
     overlap_tokens: int = CHUNK_OVERLAP_TOKENS,
     doc_id: Optional[str] = None,
+    file_path: str = "",
+    file_name: str = "",
 ) -> List[Dict[str, Any]]:
     """Split an assembled document dict into granular chunks.
 
@@ -384,6 +386,10 @@ def chunk_document(
         doc_id: Document identifier stamped onto every chunk so callers can
             group chunks without parsing ``chunk_id``.  Defaults to
             ``base_name`` when omitted.
+        file_path: Absolute or remote path to the source file; stamped on
+            every chunk as ``file_path`` for downstream vector stores.
+        file_name: Original file name (with extension); stamped on every
+            chunk as ``file_name``.
     """
     chunks: List[Dict[str, Any]] = []
     image_embeddings = image_embeddings or {}
@@ -440,6 +446,8 @@ def chunk_document(
                                 f"{base_name}__p{page_num}_text_{running_txt_idx}"
                             ),
                             "doc_id":     _doc_id,
+                            "file_path":  file_path,
+                            "file_name":  file_name,
                             "chunk_type": "text",
                             "pg_num":     page_num,
                             "chunk_idx":  running_txt_idx,
@@ -457,6 +465,8 @@ def chunk_document(
                                 f"{base_name}__p{page_num}_table_{running_tbl_idx}"
                             ),
                             "doc_id":     _doc_id,
+                            "file_path":  file_path,
+                            "file_name":  file_name,
                             "chunk_type": "table",
                             "pg_num":     page_num,
                             "chunk_idx":  running_tbl_idx,
@@ -494,6 +504,8 @@ def chunk_document(
                 chunks.append({
                     "chunk_id":   safe_index_key(f"{base_name}__p{page_num}_text_{split_index}"),
                     "doc_id":     _doc_id,
+                    "file_path":  file_path,
+                    "file_name":  file_name,
                     "chunk_type": "text",
                     "pg_num":     page_num,
                     "chunk_idx":  split_index,
@@ -511,6 +523,8 @@ def chunk_document(
                 chunks.append({
                     "chunk_id":   safe_index_key(f"{base_name}__p{page_num}_table_{table_idx}"),
                     "doc_id":     _doc_id,
+                    "file_path":  file_path,
+                    "file_name":  file_name,
                     "chunk_type": "table",
                     "pg_num":     page_num,
                     "chunk_idx":  table_idx,
@@ -534,6 +548,8 @@ def chunk_document(
             chunks.append({
                 "chunk_id":   safe_index_key(f"{base_name}__p{page_num}_image_{img_index}"),
                 "doc_id":     _doc_id,
+                "file_path":  file_path,
+                "file_name":  file_name,
                 "chunk_type": "image",
                 "pg_num":     page_num,
                 "chunk_idx":  img_index,

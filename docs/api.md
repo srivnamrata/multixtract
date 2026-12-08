@@ -66,6 +66,8 @@ chunks = chunk_document(
     target_tokens=500,          # target tokens per text chunk
     overlap_tokens=50,          # overlap tokens between adjacent text chunks
     doc_id=None,                # explicit doc identifier stamped on every chunk; defaults to base_name
+    file_path="",               # absolute or remote path stamped on every chunk
+    file_name="",               # original file name (with extension) stamped on every chunk
 )
 ```
 
@@ -74,6 +76,8 @@ Each chunk:
 {
     "chunk_id":   str,          # deterministic — e.g. "report__p1_text_0"
     "doc_id":     str,          # document identifier (base_name by default)
+    "file_path":  str,          # source file path (empty string if not provided)
+    "file_name":  str,          # source file name (empty string if not provided)
     "chunk_type": str,          # "text" | "table" | "image"
     "pg_num":     int,
     "chunk_idx":  int,

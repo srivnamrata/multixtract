@@ -10,8 +10,8 @@ chunks = chunk_document(
     document,
     base_name="report",
     file_path="/data/report.pdf",
+    file_name="report.pdf",
     doc_id="report-2026-q1",
-    last_updated="2026-08-14T10:00:00Z",
 )
 
 for chunk in chunks:
